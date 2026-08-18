@@ -1,0 +1,132 @@
+"""OpenTelemetry tracing setup with Arize Phoenix + OpenInference instrumentation.
+
+Configures:
+- TracerProvider with OTLP exporter pointing to Phoenix.
+- OpenInference instrumentors for Pydantic AI, FastAPI, httpx.
+- Utility decorator and context manager for custom spans.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Generator
+from contextlib import contextmanager
+from functools import wraps
+from typing import TYPE_CHECKING, Any
+
+from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from fastapi import FastAPI
+
+    from genai_template.settings import Settings
+
+_tracer_provider: TracerProvider | None = None
+
+
+def setup_tracing(settings: Settings) -> TracerProvider | None:
+    """Initialize OTel tracing with Phoenix OTLP exporter."""
+    global _tracer_provider
+
+    if not settings.phoenix.enabled:
+        return None
+
+    resource = Resource.create(
+        {
+            "service.name": settings.phoenix.service_name,
+            "service.version": settings.phoenix.service_version,
+            "deployment.environment": settings.env,
+        }
+    )
+
+    _tracer_provider = TracerProvider(resource=resource)
+    exporter = OTLPSpanExporter(endpoint=settings.phoenix.collector_endpoint)
+    _tracer_provider.add_span_processor(BatchSpanProcessor(exporter))
+    trace.set_tracer_provider(_tracer_provider)
+
+    return _tracer_provider
+
+
+def instrument_app(app: FastAPI) -> None:
+    """Register instrumentors for automatic span capture.
+
+    All LLM calls, tool executions, retrievals, and HTTP calls are traced automatically.
+    """
+    try:
+        from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+
+        FastAPIInstrumentor.instrument_app(app)
+    except ImportError:
+        pass
+
+    try:
+        from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
+
+        HTTPXClientInstrumentor().instrument()
+    except ImportError:
+        pass
+
+    try:
+        from openinference.instrumentation.pydantic_ai import (  # type: ignore[attr-defined]
+            PydanticAIInstrumentor,
+        )
+
+        PydanticAIInstrumentor().instrument()
+    except ImportError:
+        pass
+
+
+def shutdown_tracing() -> None:
+    """Flush pending spans and shut down the tracer provider."""
+    global _tracer_provider
+    if _tracer_provider:
+        _tracer_provider.shutdown()
+        _tracer_provider = None
+
+
+def get_tracer(name: str = "genai-template") -> trace.Tracer:
+    """Get an OTel tracer instance."""
+    return trace.get_tracer(name)
+
+
+def traced(name: str) -> Callable:  # type: ignore[type-arg]
+    """Decorator to wrap a function in a custom OTel span."""
+
+    def decorator(func: Callable) -> Callable:  # type: ignore[type-arg]
+        @wraps(func)
+        async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
+            tracer = get_tracer()
+            with tracer.start_as_current_span(name):
+                return await func(*args, **kwargs)
+
+        @wraps(func)
+        def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
+            tracer = get_tracer()
+            with tracer.start_as_current_span(name):
+                return func(*args, **kwargs)
+
+        import asyncio
+
+        if asyncio.iscoroutinefunction(func):
+            return async_wrapper
+        return sync_wrapper
+
+    return decorator
+
+
+@contextmanager
+def start_span(
+    name: str, attributes: dict[str, Any] | None = None
+) -> Generator[trace.Span, None, None]:
+    """Context manager for creating a custom span with optional attributes."""
+    tracer = get_tracer()
+    with tracer.start_as_current_span(name) as span:
+        if attributes:
+            for key, value in attributes.items():
+                span.set_attribute(key, value)
+        yield span

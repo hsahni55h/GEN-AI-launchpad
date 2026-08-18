@@ -1,0 +1,25 @@
+# Production overrides — strict settings, no debug, full observability.
+
+api:
+  debug: false
+
+llm:
+  provider: "azure_openai"
+  model_name: "gpt-4o"
+  temperature: 0.0
+  max_retries: 5
+
+database:
+  echo: false
+  pool_size: 20
+  max_overflow: 40
+
+redis:
+  session_ttl_seconds: 3600       # 1 hour in prod
+
+prompt_store:
+  hot_reload: false
+  db_enabled: true                # business team can edit prompts via admin UI
+
+phoenix:
+  enabled: true
