@@ -1,0 +1,129 @@
+# Base configuration — defaults for all environments.
+# Overridden by config/{env}.yaml → env vars → .env (dev only).
+
+api:
+  host: "0.0.0.0"
+  port: 8000
+  debug: false
+  cors_origins:
+    - "http://localhost:3000"
+  api_prefix: "/api/v1"
+
+llm:
+  provider: "azure_openai"       # azure_openai | openai | anthropic
+  model_name: "gpt-4o"
+  temperature: 0.1
+  max_tokens: 4096
+  timeout: 60
+  max_retries: 3
+
+database:
+  echo: false
+  pool_size: 10
+  max_overflow: 20
+  pool_recycle: 3600
+
+redis:
+  session_ttl_seconds: 1800       # 30 minutes
+  max_cached_messages: 50
+
+vector_store:
+  provider: "azure_search"        # azure_search | qdrant | in_memory
+  index_name: "knowledge-base"
+  search_top_k: 5
+  use_semantic_ranker: true
+
+phoenix:
+  enabled: true
+  service_name: "genai-template"
+  service_version: "0.1.0"
+
+prompt_store:
+  yaml_dir: "prompts"
+  hot_reload: false               # only enable in dev
+  db_enabled: false               # enable when Postgres prompt table is ready
+
+# ── Embedding model (used by the RAG ingestion pipeline) ──────────────────────
+# The embedding model converts text chunks into vectors for the vector store.
+# Secrets must come from environment variables — not here.
+#
+# Providers:
+#   fake        — zero vectors, no API calls (safe default for dev/testing)
+#   openai      — OpenAI text-embedding-* models
+#                 Requires: LLM__OPENAI_API_KEY env var
+#   azure_openai — Azure OpenAI embedding deployment
+#                 Requires: LLM__AZURE_OPENAI_ENDPOINT + LLM__AZURE_OPENAI_API_KEY env vars
+#
+# For local semantic RAG (no cloud):
+#   Set vector_store.provider: "in_memory" and embedding.provider: "fake"
+#   Search uses keyword overlap — good enough for development.
+#
+# For production RAG:
+#   Set vector_store.provider: "azure_search", embedding.provider: "azure_openai"
+#   and fill in the deployment name below.
+embedding:
+  provider: "fake"                # fake | openai | azure_openai
+  model: "text-embedding-3-small" # model name for openai provider
+  dimensions: 1536                # must match the model's output dimensions
+  batch_size: 100                 # texts per API call (tune for your throughput)
+  azure_deployment: ""            # Azure OpenAI embedding deployment name
+
+# ── MCP (Model Context Protocol) ──────────────────────────────────────────────
+# Set mcp.enabled: true to activate MCP integration.
+# Secrets for MCP servers must come from environment variables — never put
+# API keys or tokens directly in this file.
+#
+# Two directions are supported:
+#   client_servers: external MCP servers your agents can use as tools
+#   server_*:       settings for exposing THIS app as an MCP server
+#
+# To add an external MCP server your agents can use, add an entry to
+# client_servers and set enabled: true.
+# See src/genai_template/mcp/settings.py for the full MCPServerConfig field docs.
+#
+# EXAMPLES — copy to dev.yaml and fill in paths/tokens to enable locally:
+#
+#   # Filesystem — give agents read/write access to a directory
+#   - name: filesystem
+#     transport: stdio
+#     command: npx
+#     args: ["-y", "@modelcontextprotocol/server-filesystem", "/path/to/data"]
+#
+#   # GitHub — create issues, search repos, read file contents
+#   # Requires: GITHUB_TOKEN environment variable
+#   - name: github
+#     transport: stdio
+#     command: npx
+#     args: ["-y", "@modelcontextprotocol/server-github"]
+#     env:
+#       GITHUB_TOKEN: "${GITHUB_TOKEN}"
+#
+#   # Postgres — run queries, describe tables (can reuse this app's DB)
+#   # Requires: DATABASE_URL environment variable
+#   - name: postgres
+#     transport: stdio
+#     command: npx
+#     args: ["-y", "@modelcontextprotocol/server-postgres", "${DATABASE_URL}"]
+#
+#   # Slack — send messages, list channels, search threads
+#   # Requires: SLACK_BOT_TOKEN environment variable
+#   - name: slack
+#     transport: stdio
+#     command: npx
+#     args: ["-y", "@modelcontextprotocol/server-slack"]
+#     env:
+#       SLACK_BOT_TOKEN: "${SLACK_BOT_TOKEN}"
+#
+#   # Remote HTTP server — connect to a shared MCP server already running
+#   - name: company_tools
+#     transport: http
+#     url: "http://mcp-server.internal:8001/mcp"
+
+mcp:
+  enabled: false                  # set true to enable MCP client + server
+  client_servers: []              # add entries here (see examples above)
+  server_name: "genai-template"   # name shown to MCP clients (Claude Desktop etc.)
+  server_version: "0.1.0"
+  server_transport: "stdio"       # stdio (Claude Desktop) | http (team deployments)
+  server_host: "0.0.0.0"         # only used when server_transport is "http"
+  server_port: 8001               # only used when server_transport is "http"

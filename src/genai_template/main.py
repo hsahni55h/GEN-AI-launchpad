@@ -1,0 +1,89 @@
+"""FastAPI application factory and entrypoint.
+
+Creates and configures the application:
+1. Loads settings
+2. Sets up observability (logging + tracing) BEFORE creating clients
+3. Instantiates the DI container
+4. Registers middleware, exception handlers, and routers
+5. Uses async lifespan for resource init/teardown
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from genai_template.api.exception_handlers import register_exception_handlers
+from genai_template.api.middleware import RequestContextMiddleware
+from genai_template.api.router import api_router
+from genai_template.containers import ApplicationContainer
+from genai_template.observability.logging import setup_logging
+from genai_template.observability.tracing import instrument_app, setup_tracing, shutdown_tracing
+from genai_template.settings import get_settings
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Manage application lifecycle — init resources on startup, teardown on shutdown."""
+    # Resources are initialized lazily via the DI container.
+    # Add explicit startup tasks here if needed (e.g., run migrations, warm caches).
+    yield
+    # Shutdown: flush traces and close connections
+    shutdown_tracing()
+    # Dispose database engine
+    container: ApplicationContainer = app.state.container
+    engine = container.db_engine()
+    from genai_template.persistence.database import dispose_engine
+
+    await dispose_engine(engine)
+
+
+def create_app() -> FastAPI:
+    """Application factory — builds the fully-configured FastAPI app."""
+    settings = get_settings()
+
+    # ─── Observability (configure before anything else uses logging) ──────────
+    setup_logging(settings)
+    setup_tracing(settings)
+
+    # ─── FastAPI app ─────────────────────────────────────────────────────────
+    app = FastAPI(
+        title="GenAI Template",
+        description="Production-grade GenAI application template",
+        version="0.1.0",
+        lifespan=lifespan,
+        docs_url="/docs" if settings.api.debug else None,
+        redoc_url="/redoc" if settings.api.debug else None,
+    )
+
+    # ─── DI Container ────────────────────────────────────────────────────────
+    container = ApplicationContainer()
+    app.state.container = container
+
+    # ─── Middleware ──────────────────────────────────────────────────────────
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.api.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    app.add_middleware(RequestContextMiddleware)
+
+    # ─── Exception handlers ──────────────────────────────────────────────────
+    register_exception_handlers(app)
+
+    # ─── Routers ─────────────────────────────────────────────────────────────
+    app.include_router(api_router, prefix=settings.api.api_prefix)
+
+    # ─── OpenInference instrumentation (auto-traces LLM, HTTP, etc.) ─────────
+    instrument_app(app)
+
+    return app
+
+
+# Uvicorn entrypoint — `uvicorn genai_template.main:app --reload`
+app = create_app()

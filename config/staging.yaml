@@ -1,0 +1,13 @@
+# Staging overrides — mirrors production topology with relaxed limits.
+
+llm:
+  provider: "azure_openai"
+  model_name: "gpt-4o"
+  temperature: 0.1
+
+database:
+  pool_size: 5
+  max_overflow: 10
+
+phoenix:
+  enabled: true

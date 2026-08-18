@@ -1,0 +1,405 @@
+"""MCP server — exposes this app's capabilities to external MCP clients.
+
+Running this server lets Claude Desktop, other AI apps, or any MCP-compatible
+tool use your knowledge base and chat capabilities as first-class tools —
+without calling your REST API directly.
+
+─────────────────────────────────────────────────────────────────────────────
+QUICK START
+─────────────────────────────────────────────────────────────────────────────
+1.  Install the mcp extra:
+        pip install 'genai-template[mcp]'
+        # or: uv add mcp
+
+2.  Set required environment variables (same ones your FastAPI app needs):
+        export LLM__PROVIDER=openai
+        export LLM__OPENAI_API_KEY=sk-...
+        export VECTOR_STORE__AZURE_SEARCH_ENDPOINT=https://...
+        export VECTOR_STORE__AZURE_SEARCH_API_KEY=...
+
+3.  Run the server (stdio — for Claude Desktop):
+        python -m genai_template.mcp.server
+
+4.  Or run as HTTP (for team/remote deployments):
+        python -m genai_template.mcp.server --transport http --port 8001
+
+─────────────────────────────────────────────────────────────────────────────
+CLAUDE DESKTOP INTEGRATION
+─────────────────────────────────────────────────────────────────────────────
+Add this to your claude_desktop_config.json:
+
+    {
+      "mcpServers": {
+        "genai-template": {
+          "command": "python",
+          "args": ["-m", "genai_template.mcp.server"],
+          "env": {
+            "LLM__PROVIDER": "openai",
+            "LLM__OPENAI_API_KEY": "sk-...",
+            "VECTOR_STORE__AZURE_SEARCH_ENDPOINT": "https://...",
+            "VECTOR_STORE__AZURE_SEARCH_API_KEY": "..."
+          }
+        }
+      }
+    }
+
+After restarting Claude Desktop, you'll see the tools in the hammer menu.
+
+─────────────────────────────────────────────────────────────────────────────
+WHAT'S EXPOSED
+─────────────────────────────────────────────────────────────────────────────
+Tools (callable actions):
+  • chat                   — Send a message and get a structured AI response
+  • search_knowledge_base  — Query the vector store directly
+
+Resources (readable data):
+  • conversation://{id}    — Read the message history of a conversation
+
+─────────────────────────────────────────────────────────────────────────────
+HOW TO ADD MORE TOOLS
+─────────────────────────────────────────────────────────────────────────────
+Use the @mcp.tool() decorator.  The function's docstring becomes the tool
+description that clients (and LLMs) see.
+
+    @mcp.tool()
+    async def my_new_tool(param: str) -> str:
+        \"\"\"One-sentence description of what this tool does.\"\"\"
+        # Implementation here
+        result = await some_service.do_something(param)
+        return str(result)
+
+─────────────────────────────────────────────────────────────────────────────
+DESIGN NOTES
+─────────────────────────────────────────────────────────────────────────────
+- The server is intentionally stateless between tool calls.  Each call to
+  `chat` creates a fresh agent run (no conversation memory is maintained
+  through the MCP server itself).  If you need multi-turn memory, use the
+  conversation_id parameter and retrieve history via the resource endpoint.
+
+- The server builds its own LLM model and vector store from environment
+  variables using the same Settings class as the FastAPI app.  It does NOT
+  need Postgres or Redis running — it is a lightweight, standalone process.
+
+- Secrets must be passed as environment variables — never hardcoded here or
+  in claude_desktop_config.json (except in the `env` block, which is stored
+  locally on the developer's machine and never committed).
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+from typing import Any
+
+from genai_template.observability.logging import get_logger
+from genai_template.settings import get_settings
+
+logger = get_logger(__name__)
+
+
+# ─── Server setup ─────────────────────────────────────────────────────────────
+
+
+def _create_mcp_server() -> Any:
+    """Build and return a configured FastMCP server instance.
+
+    Separated from main() so the server object can be imported and tested
+    without actually running it.
+
+    Returns:
+        A FastMCP server with tools and resources registered.
+
+    Raises:
+        ImportError: If the 'mcp' package is not installed.
+    """
+    try:
+        from mcp.server.fastmcp import FastMCP
+    except ImportError as exc:
+        raise ImportError(
+            "The 'mcp' package is required to run the MCP server. "
+            "Install it with: pip install 'genai-template[mcp]' or uv add mcp"
+        ) from exc
+
+    settings = get_settings()
+    mcp = FastMCP(
+        settings.mcp.server_name,
+        version=settings.mcp.server_version,
+    )
+
+    # ── Register tools ───────────────────────────────────────────────────────
+    _register_tools(mcp, settings)
+
+    # ── Register resources ───────────────────────────────────────────────────
+    _register_resources(mcp, settings)
+
+    return mcp
+
+
+def _register_tools(mcp: Any, settings: Any) -> None:
+    """Register all MCP tools on the server.
+
+    Each tool is a function decorated with @mcp.tool().  The function's
+    docstring is the description exposed to clients.  Type annotations on
+    parameters become the tool's JSON schema automatically.
+
+    To add a new tool: copy one of the patterns below, change the function
+    name and docstring, and implement the body.
+    """
+
+    # ── Tool 1: chat ─────────────────────────────────────────────────────────
+
+    @mcp.tool()
+    async def chat(message: str, user_id: str = "mcp-user") -> str:
+        """Send a message to the AI assistant and get a response.
+
+        This calls the QA agent with the given message.  The response includes
+        the answer text and confidence score.
+
+        Use this tool when you want to ask a question about the knowledge base
+        or get an AI-generated answer to any query.
+
+        Args:
+            message: The question or message to send to the assistant.
+            user_id: An identifier for the user making the request.  Defaults
+                to 'mcp-user' for MCP client calls.
+
+        Returns:
+            The assistant's answer as a plain string.
+        """
+        logger.info("MCP tool called: chat", preview=message[:80])
+
+        try:
+            from pydantic_ai import Agent
+            from pydantic_ai.models.test import TestModel  # noqa: F401 (imported for reference)
+
+            from genai_template.agents.qa_agent import QAAnswer, create_qa_agent
+            from genai_template.llm.factory import build_model
+
+            # Build a fresh agent for this call (stateless — no conversation history)
+            # To add conversation history: accept conversation_id, load from DB/Redis
+            model = build_model(settings.llm)
+            agent: Agent[None, QAAnswer] = Agent(  # type: ignore[assignment]
+                model,
+                output_type=QAAnswer,
+                system_prompt=(
+                    "You are a helpful Q&A assistant. "
+                    "Answer questions accurately and concisely."
+                ),
+                retries=2,
+            )
+
+            result = await agent.run(message)
+            answer = result.output.answer
+            confidence = result.output.confidence
+
+            # Append confidence so clients know how reliable the answer is
+            return f"{answer}\n\n[confidence: {confidence:.0%}]"
+
+        except Exception as exc:
+            logger.error("MCP chat tool error", error=str(exc))
+            # Return a graceful error message rather than raising — MCP clients
+            # handle error strings better than exceptions in most implementations
+            return f"Error processing request: {exc}"
+
+    # ── Tool 2: search_knowledge_base ────────────────────────────────────────
+
+    @mcp.tool()
+    async def search_knowledge_base(query: str, top_k: int = 5) -> str:
+        """Search the knowledge base for documents relevant to a query.
+
+        Returns the most relevant document excerpts ranked by relevance score.
+        Use this tool when you want raw search results rather than an AI-generated
+        answer — for example, when you want to see what source material exists on
+        a topic before asking a follow-up question.
+
+        Args:
+            query: The search query.  Can be a natural-language question or
+                keywords.
+            top_k: Maximum number of results to return (1–20).  Defaults to 5.
+
+        Returns:
+            Formatted search results with relevance scores, or a message
+            indicating no results were found.
+        """
+        logger.info("MCP tool called: search_knowledge_base", query=query[:80])
+
+        try:
+            from genai_template.vectorstore.azure_search import AzureAISearchStore
+
+            store = AzureAISearchStore(settings=settings.vector_store)
+            results = await store.search(query=query, top_k=min(top_k, 20))
+
+            if not results:
+                return "No relevant documents found in the knowledge base."
+
+            lines: list[str] = [f"Found {len(results)} result(s) for: '{query}'\n"]
+            for i, r in enumerate(results, 1):
+                lines.append(f"[{i}] Score: {r.score:.3f}")
+                lines.append(r.content)
+                if r.metadata:
+                    source = r.metadata.get("source", "")
+                    if source:
+                        lines.append(f"    Source: {source}")
+                lines.append("")  # blank line between results
+
+            return "\n".join(lines)
+
+        except Exception as exc:
+            logger.error("MCP search tool error", error=str(exc))
+            return f"Error searching knowledge base: {exc}"
+
+    # ── Add more tools here ───────────────────────────────────────────────────
+    # Pattern:
+    #
+    #   @mcp.tool()
+    #   async def my_tool(param: str) -> str:
+    #       \"\"\"One-sentence description for the client.\"\"\"
+    #       result = await some_service.do_something(param)
+    #       return str(result)
+    #
+    # The tool is immediately available after registration — no other wiring needed.
+
+
+def _register_resources(mcp: Any, settings: Any) -> None:
+    """Register MCP resources on the server.
+
+    Resources are read-only data endpoints (like GET endpoints in REST).
+    Clients can read them but not modify them.  Use resources for data that
+    a client might want to inspect before or after calling a tool.
+
+    Resource URIs use the {variable} template syntax to accept parameters.
+    """
+
+    # ── Resource: conversation history ───────────────────────────────────────
+
+    @mcp.resource("conversation://{conversation_id}")
+    async def get_conversation(conversation_id: str) -> str:
+        """Read the message history of a conversation.
+
+        Returns all messages in the conversation as formatted text, oldest
+        first.  Useful for reviewing what was discussed before calling the
+        `chat` tool to continue the conversation.
+
+        Args:
+            conversation_id: The UUID of the conversation to retrieve.
+
+        Returns:
+            Formatted conversation history, or an error message if not found.
+
+        Note:
+            This resource requires Postgres to be running and the DATABASE_URL
+            environment variable to be set.  The `chat` tool works without it.
+        """
+        logger.info("MCP resource read: conversation", conversation_id=conversation_id)
+
+        try:
+            import uuid
+
+            from genai_template.memory.conversation_repo import ConversationRepo
+            from genai_template.persistence.database import create_engine, create_session_factory
+
+            # Build a minimal DB session — only for this resource call
+            engine = create_engine(settings.database)
+            session_factory = create_session_factory(engine)
+            repo = ConversationRepo(session_factory=session_factory)
+
+            conv_uuid = uuid.UUID(conversation_id)
+            messages = await repo.get_messages(conv_uuid)
+
+            if not messages:
+                return f"Conversation {conversation_id} not found or has no messages."
+
+            lines: list[str] = [f"Conversation: {conversation_id}", "=" * 60]
+            for msg in messages:
+                role_label = msg.role.upper().ljust(10)
+                lines.append(f"{role_label} {msg.content}")
+                if msg.created_at:
+                    lines.append(f"           [{msg.created_at.isoformat()}]")
+                lines.append("")
+
+            await engine.dispose()
+            return "\n".join(lines)
+
+        except ValueError:
+            return f"Invalid conversation ID format: '{conversation_id}'. Expected a UUID."
+        except Exception as exc:
+            logger.error("MCP conversation resource error", error=str(exc))
+            return f"Error retrieving conversation: {exc}"
+
+    # ── Add more resources here ───────────────────────────────────────────────
+    # Pattern:
+    #
+    #   @mcp.resource("myresource://{id}")
+    #   async def my_resource(id: str) -> str:
+    #       \"\"\"Description of what this resource contains.\"\"\"
+    #       data = await fetch_data(id)
+    #       return json.dumps(data, indent=2)
+
+
+# ─── Entry point ──────────────────────────────────────────────────────────────
+
+
+def main() -> None:
+    """Parse CLI arguments and run the MCP server.
+
+    Usage:
+        python -m genai_template.mcp.server                        # stdio (default)
+        python -m genai_template.mcp.server --transport http       # HTTP server
+        python -m genai_template.mcp.server --transport http --port 8001
+    """
+    parser = argparse.ArgumentParser(
+        description="GenAI Template MCP Server — exposes chat and knowledge-base tools",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  # Stdio mode (Claude Desktop, local tools)
+  python -m genai_template.mcp.server
+
+  # HTTP mode (team/remote deployments)
+  python -m genai_template.mcp.server --transport http --port 8001
+        """,
+    )
+    parser.add_argument(
+        "--transport",
+        choices=["stdio", "http"],
+        default=None,
+        help="Transport mode. Defaults to the value of mcp.server_transport in settings.",
+    )
+    parser.add_argument(
+        "--host",
+        default=None,
+        help="Host to bind (http transport only). Defaults to mcp.server_host in settings.",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        help="Port to bind (http transport only). Defaults to mcp.server_port in settings.",
+    )
+
+    args = parser.parse_args()
+    settings = get_settings()
+
+    # CLI args override settings; settings override hardcoded defaults
+    transport = args.transport or settings.mcp.server_transport
+    host = args.host or settings.mcp.server_host
+    port = args.port or settings.mcp.server_port
+
+    mcp = _create_mcp_server()
+
+    logger.info(
+        "Starting MCP server",
+        name=settings.mcp.server_name,
+        transport=transport,
+        host=host if transport == "http" else "stdio",
+        port=port if transport == "http" else None,
+    )
+
+    if transport == "stdio":
+        mcp.run()  # blocks until stdin is closed
+    else:
+        mcp.run(transport="streamable-http", host=host, port=port)
+
+
+if __name__ == "__main__":
+    main()

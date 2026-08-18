@@ -1,0 +1,19 @@
+# Dev overrides — local development with hot reload and verbose logging.
+
+api:
+  debug: true
+
+llm:
+  # Switch to openai or anthropic for local experimentation if you don't have Azure creds
+  provider: "openai"
+  model_name: "gpt-4o-mini"
+  temperature: 0.2
+
+database:
+  echo: true
+
+prompt_store:
+  hot_reload: true                # watch filesystem for prompt changes
+
+phoenix:
+  enabled: true

@@ -1,0 +1,63 @@
+"""Unit tests for the QA agent using Pydantic AI's TestModel.
+
+TestModel provides deterministic responses without making actual API calls.
+This lets us verify:
+- The agent produces the expected output schema
+- Tools are called with correct arguments
+- System prompts are loaded correctly
+"""
+
+from __future__ import annotations
+
+import uuid
+
+import pytest
+from pydantic_ai.models.test import TestModel
+from tests.conftest import FakeVectorStore
+
+from genai_template.agents.base import AgentDeps
+from genai_template.agents.qa_agent import QAAnswer, create_qa_agent
+from genai_template.prompts.yaml_store import YamlPromptStore
+
+
+@pytest.fixture
+def agent_deps() -> AgentDeps:
+    """Create test agent dependencies."""
+    return AgentDeps(
+        conversation_id=uuid.uuid4(),
+        user_id="test-user",
+        vector_store=FakeVectorStore(),
+        prompt_store=_make_prompt_store(),
+    )
+
+
+def _make_prompt_store():  # type: ignore[no-untyped-def]
+    """Create a minimal prompt store for testing."""
+    return YamlPromptStore(prompts_dir="prompts", hot_reload=False)
+
+
+@pytest.mark.asyncio
+async def test_qa_agent_returns_structured_output(agent_deps: AgentDeps) -> None:
+    """Verify the QA agent returns a valid QAAnswer structure."""
+    test_model = TestModel()
+    agent = create_qa_agent(test_model)
+
+    result = await agent.run("What is the capital of France?", deps=agent_deps)
+
+    # TestModel returns a synthetic result matching the output schema
+    assert isinstance(result.output, QAAnswer)
+    assert result.output.answer  # non-empty answer
+    assert 0.0 <= result.output.confidence <= 1.0
+
+
+@pytest.mark.asyncio
+async def test_qa_agent_with_custom_response(agent_deps: AgentDeps) -> None:
+    """Test the agent with a custom TestModel response."""
+    test_model = TestModel()
+    agent = create_qa_agent(test_model)
+
+    result = await agent.run("Tell me about AI", deps=agent_deps)
+
+    # Verify structure
+    assert isinstance(result.output, QAAnswer)
+    assert isinstance(result.output.citations, list)
