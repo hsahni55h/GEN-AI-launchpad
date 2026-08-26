@@ -7,9 +7,10 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from genai_template.api.deps import CurrentUser
+from genai_template.api.deps import CurrentUser, User
 from genai_template.containers import ApplicationContainer
 from genai_template.memory.conversation_repo import ConversationRepo
+from genai_template.persistence.models import Conversation
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
 
@@ -45,6 +46,20 @@ def get_conversation_repo(request: Request) -> ConversationRepo:
     return container.conversation_repo()
 
 
+async def _get_owned_conversation(
+    repo: ConversationRepo, session_id: uuid.UUID, user: User
+) -> Conversation:
+    """Fetch a conversation, enforcing that it belongs to the requesting user.
+
+    Returns 404 (not 403) for both "doesn't exist" and "belongs to someone else" —
+    a 403 would confirm the ID exists, letting a caller enumerate other users' IDs.
+    """
+    conversation = await repo.get_conversation(session_id)
+    if not conversation or conversation.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return conversation
+
+
 # ─── Endpoints ───────────────────────────────────────────────────────────────
 
 
@@ -55,9 +70,7 @@ async def get_session(
     repo: ConversationRepo = Depends(get_conversation_repo),
 ) -> SessionResponse:
     """Get a conversation session by ID."""
-    conversation = await repo.get_conversation(session_id)
-    if not conversation:
-        raise HTTPException(status_code=404, detail="Session not found")
+    conversation = await _get_owned_conversation(repo, session_id, user)
     return SessionResponse(
         id=conversation.id,
         user_id=conversation.user_id,
@@ -74,9 +87,8 @@ async def delete_session(
     repo: ConversationRepo = Depends(get_conversation_repo),
 ) -> None:
     """Delete a conversation and all its messages."""
-    deleted = await repo.delete_conversation(session_id)
-    if not deleted:
-        raise HTTPException(status_code=404, detail="Session not found")
+    await _get_owned_conversation(repo, session_id, user)
+    await repo.delete_conversation(session_id)
 
 
 @router.get("/{session_id}/messages", response_model=list[MessageResponse])
@@ -86,6 +98,7 @@ async def get_session_messages(
     repo: ConversationRepo = Depends(get_conversation_repo),
 ) -> list[MessageResponse]:
     """Get all messages in a conversation."""
+    await _get_owned_conversation(repo, session_id, user)
     messages = await repo.get_messages(session_id)
     return [
         MessageResponse(
