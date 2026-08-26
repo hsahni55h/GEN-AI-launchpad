@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from genai_template.api.deps import CurrentUser
@@ -39,9 +39,9 @@ class MessageResponse(BaseModel):
 # ─── Dependency helper ───────────────────────────────────────────────────────
 
 
-def get_conversation_repo() -> ConversationRepo:
-    """Resolve ConversationRepo from the DI container."""
-    container = ApplicationContainer()
+def get_conversation_repo(request: Request) -> ConversationRepo:
+    """Resolve ConversationRepo from the single app-wide container (built once in main.py)."""
+    container: ApplicationContainer = request.app.state.container
     return container.conversation_repo()
 
 

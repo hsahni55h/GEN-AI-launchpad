@@ -20,7 +20,7 @@ import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
@@ -121,20 +121,25 @@ class FanOutResponse(BaseModel):
 # ─── Dependency helpers ──────────────────────────────────────────────────────
 
 
-def get_chat_service() -> ChatService:
-    """Resolve ChatService from the DI container."""
-    container = ApplicationContainer()
+def get_chat_service(request: Request) -> ChatService:
+    """Resolve ChatService from the single app-wide container (built once in main.py).
+
+    Uses request.app.state.container rather than ApplicationContainer() directly,
+    so singletons (DB engine, vector store, etc.) are actually shared across
+    requests instead of being rebuilt from scratch every time.
+    """
+    container: ApplicationContainer = request.app.state.container
     return container.chat_service()
 
 
-def get_orchestrate_service() -> OrchestrateService:
-    """Resolve OrchestrateService from the DI container.
+def get_orchestrate_service(request: Request) -> OrchestrateService:
+    """Resolve OrchestrateService from the single app-wide container.
 
     If you haven't wired orchestrate_service in containers.py yet, this will
     raise an AttributeError with a clear message.  See containers.py for the
     wiring instructions.
     """
-    container = ApplicationContainer()
+    container: ApplicationContainer = request.app.state.container
     return container.orchestrate_service()
 
 
