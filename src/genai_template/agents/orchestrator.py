@@ -17,21 +17,8 @@ Pattern 2 — Fan-out (parallel dispatch):
 ─────────────────────────────────────────────────────────────────────────────
 HOW TO ADD A NEW SPECIALIST AGENT
 ─────────────────────────────────────────────────────────────────────────────
-1. Create your agent file, e.g. src/genai_template/agents/my_agent.py
-   (copy qa_agent.py as a template)
-
-2. Register it in containers.py under the _AGENT_REGISTRY dict:
-
-       _AGENT_REGISTRY = {
-           "qa":        "Answer questions from the knowledge base",
-           "my_intent": "Handle requests about <your domain>",
-       }
-
-3. Add your agent singleton and wire it into orchestrate_service in
-   containers.py (see the comments there).
-
-4. That's it — the router's system prompt is rebuilt automatically from
-   the registry, so the router will learn about the new intent.
+See the top-of-file docstring in containers.py for the full 4-step guide — that
+file owns the authoritative copy since 3 of the 4 steps are edits made there.
 
 ─────────────────────────────────────────────────────────────────────────────
 DESIGN DECISIONS

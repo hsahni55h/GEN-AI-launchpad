@@ -3,12 +3,33 @@
 All external resources and services are wired here. This is intentionally explicit
 (no auto-discovery) so new engineers can see exactly how the system is assembled.
 
+─────────────────────────────────────────────────────────────────────────────
+WHAT IS DEPENDENCY INJECTION, IN THIS FILE?
+─────────────────────────────────────────────────────────────────────────────
+Normally, a class builds whatever it needs itself, e.g.:
+    class ChatService:
+        def __init__(self):
+            self.db = create_engine(...)   # ChatService decides how the DB is built
+
+With dependency injection, a class only *declares* what it needs, and something
+else (this file) decides how to build it and hands it over:
+    class ChatService:
+        def __init__(self, conversation_manager):  # just receives it as an argument
+            self.conversation_manager = conversation_manager
+
+That "something else" is the `ApplicationContainer` below. Each `providers.Singleton(...)`
+or `providers.Factory(...)` line is a recipe: "to build X, call this function/class with
+these arguments" — and those arguments are themselves other providers defined earlier
+in this file. This is why the file reads top-to-bottom as a dependency chain: raw
+infrastructure (DB, Redis) first, then things built from it (agents, services) later.
+
 Usage in FastAPI:
     container = ApplicationContainer()
     container.config.from_pydantic(settings)
     container.wire(modules=[...])
 
-Then in route handlers:
+Then in route handlers, FastAPI asks the container for a ready-to-use object —
+the route never builds one itself:
     @router.post("/chat")
     async def chat(service: ChatService = Depends(Provide[Container.chat_service])):
         ...
@@ -16,19 +37,40 @@ Then in route handlers:
 ─────────────────────────────────────────────────────────────────────────────
 HOW TO ADD A NEW SPECIALIST AGENT
 ─────────────────────────────────────────────────────────────────────────────
-Follow these four steps (search for "STEP" comments below):
+Worked example: adding a "billing" agent. Two files need to be CREATED first,
+then three edits are made HERE in containers.py (search for "STEP" below).
 
-STEP 1 — Add an entry to _AGENT_REGISTRY_DESCRIPTIONS:
-    The key is the intent name the router will use.
+CREATE FILE 1 — src/genai_template/agents/billing_agent.py
+    Copy qa_agent.py as a template. This file holds:
+      - the structured output model (like QAAnswer), e.g. BillingOutput
+      - the factory function, e.g. create_billing_agent(model, mcp_servers=None)
+      - any domain-specific tools registered via agent.tool(...)
+    Note: the LLM provider/model/temperature/API key are NOT set in this file —
+    they come from the single shared `llm_model` provider below (built from the
+    one `llm` section in config/base.yaml). Every agent uses the same model
+    unless you deliberately build a second `llm_model`-like provider for it.
+
+CREATE FILE 2 — prompts/system/billing_agent.yaml
+    Copy prompts/system/qa_agent.yaml as a template. Holds the system prompt
+    text (and optional model_hints like temperature/max_tokens). Your agent
+    factory loads it by name at runtime via:
+        ctx.deps.prompt_store.render("system/billing_agent")
+
+STEP 1 (in containers.py) — Add an entry to _AGENT_REGISTRY_DESCRIPTIONS:
+    The key ("billing") is the intent name the router will use.
     The value is a short description that goes into the router's system prompt.
+        "billing": "Handle billing, invoice, and payment-related questions",
 
-STEP 2 — Import your agent factory and add a Singleton provider:
-    my_agent = providers.Singleton(create_my_agent, model=llm_model)
+STEP 2 (in containers.py) — Import the factory from CREATE FILE 1 and add a
+    Singleton provider for it:
+    billing_agent = providers.Singleton(create_billing_agent, model=llm_model)
 
-STEP 3 — Add your agent to the _agent_registry dict provider:
+STEP 3 (in containers.py) — Add your agent to the _agent_registry dict provider,
+    using the SAME key you chose in Step 1 — this is what lets the router's
+    decision ("billing") resolve to the right agent object at runtime:
     _agent_registry = providers.Dict(
         qa=qa_agent,
-        my_intent=my_agent,   # ← add this
+        billing=billing_agent,   # ← same key as Step 1
     )
 
 STEP 4 — No changes needed to orchestrate_service, router_agent, or
@@ -36,7 +78,8 @@ STEP 4 — No changes needed to orchestrate_service, router_agent, or
 
 That's it.  The router's system prompt is rebuilt from _AGENT_REGISTRY_DESCRIPTIONS
 every time create_router_agent() is called (at startup), so it learns about the
-new intent automatically.
+new intent automatically. This is the single authoritative copy of this guide —
+README.md and agents/orchestrator.py only link back here, to avoid drift.
 ─────────────────────────────────────────────────────────────────────────────
 """
 
@@ -68,17 +111,18 @@ from genai_template.settings import Settings
 # LLM knows what each specialist agent can handle.  Keep descriptions concise
 # (one sentence) and distinct so the router can tell them apart.
 #
-# To add a new agent:
-#   "my_intent": "Handle requests related to <your domain>",
+# The key you pick here (e.g. "billing") MUST reappear as the same key in the
+# _agent_registry dict in STEP 3 below — that's how a routing decision made from
+# this description gets resolved to an actual agent object at runtime.
 # ─────────────────────────────────────────────────────────────────────────────
 _AGENT_REGISTRY_DESCRIPTIONS: dict[str, str] = {
     "qa": "Answer questions and retrieve information from the knowledge base",
-    # ── Add new agents below ──────────────────────────────────────────────────
+    # ── Add new agents below ("billing" is a worked example, see STEP 2/3) ────
     # "billing":   "Handle billing, invoice, and payment-related questions",
     # "support":   "Handle technical support, troubleshooting, and bug reports",
     # "hr":        "Answer HR, payroll, benefits, and policy questions",
     # "summarise": "Summarise long documents, articles, or meeting transcripts",
-    # ── End of agent registry ─────────────────────────────────────────────────
+    # ── End of agent registry ──────────────────────────────────────────────────
 }
 
 
@@ -227,16 +271,18 @@ class ApplicationContainer(containers.DeclarativeContainer):
         mcp_servers=mcp_servers,
     )
 
-    # STEP 2 — Add new specialist agent singletons here:
-    # my_agent = providers.Singleton(create_my_agent, model=llm_model, mcp_servers=mcp_servers)
+    # STEP 2 — Add new specialist agent singletons here (the agent file itself,
+    # e.g. agents/billing_agent.py, must already exist — see the module docstring above):
+    # billing_agent = providers.Singleton(create_billing_agent, model=llm_model, mcp_servers=mcp_servers)
 
     # ─── Multi-agent orchestration ───────────────────────────────────────────
 
-    # STEP 3 — Add the new agent to this dict (key must match _AGENT_REGISTRY_DESCRIPTIONS).
+    # STEP 3 — Add the new agent to this dict, using the SAME key as STEP 1
+    # (e.g. "billing": "billing" here must match "billing" in _AGENT_REGISTRY_DESCRIPTIONS).
     # The dict provider builds a regular Python dict at resolution time.
     _agent_registry = providers.Dict(
         qa=qa_agent,
-        # my_intent=my_agent,  # ← uncomment and add your agent here
+        # billing=billing_agent,  # ← uncomment and add your agent here
     )
 
     # Router agent: uses the description dict to build its system prompt.
@@ -278,6 +324,8 @@ class ApplicationContainer(containers.DeclarativeContainer):
 
     # ─── Services ────────────────────────────────────────────────────────────
 
+    # Factory (not Singleton): each request gets its own ChatService instance,
+    # cheap to build and avoids any state leaking between unrelated requests.
     # Original single-agent chat service (unchanged)
     chat_service = providers.Factory(
         ChatService,

@@ -1,4 +1,4 @@
-# Base configuration — defaults for all environments.
+# Base configuration(default configuration for every configurable subsystem) — defaults for all environments.
 # Overridden by config/{env}.yaml → env vars → .env (dev only).
 
 api:
@@ -38,6 +38,9 @@ phoenix:
   service_name: "genai-template"
   service_version: "0.1.0"
 
+# hot_reload: auto re-read prompt YAML files from disk when they change, no restart needed (dev convenience).
+# db_enabled: also allow prompt overrides stored in the database to take priority over the YAML files
+#             (lets a non-engineer change prompt wording later via an admin UI, without a code deploy).
 prompt_store:
   yaml_dir: "prompts"
   hot_reload: false               # only enable in dev
@@ -48,19 +51,19 @@ prompt_store:
 # Secrets must come from environment variables — not here.
 #
 # Providers:
-#   fake        — zero vectors, no API calls (safe default for dev/testing)
+#   fake        — doesn't call any real model, just returns a vector of zeros; free and offline
 #   openai      — OpenAI text-embedding-* models
 #                 Requires: LLM__OPENAI_API_KEY env var
 #   azure_openai — Azure OpenAI embedding deployment
 #                 Requires: LLM__AZURE_OPENAI_ENDPOINT + LLM__AZURE_OPENAI_API_KEY env vars
 #
-# For local semantic RAG (no cloud):
-#   Set vector_store.provider: "in_memory" and embedding.provider: "fake"
-#   Search uses keyword overlap — good enough for development.
-#
-# For production RAG:
-#   Set vector_store.provider: "azure_search", embedding.provider: "azure_openai"
-#   and fill in the deployment name below.
+# Two ways to run this app, in plain terms:
+#   local/dev    — vector_store.provider: "in_memory" + embedding.provider: "fake"
+#                  Free, no cloud accounts needed. Search just matches overlapping keywords,
+#                  it does not understand meaning (e.g. "refund" won't match "money back").
+#   production   — vector_store.provider: "azure_search" + embedding.provider: "azure_openai"
+#                  Costs money and needs Azure credentials. Search understands meaning
+#                  ("refund" DOES match "money back") because real embeddings are used.
 embedding:
   provider: "fake"                # fake | openai | azure_openai
   model: "text-embedding-3-small" # model name for openai provider
