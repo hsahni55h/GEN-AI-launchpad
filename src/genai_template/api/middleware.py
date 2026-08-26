@@ -21,6 +21,10 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         """Process a request — inject context vars and measure timing."""
         request_id = request.headers.get("x-request-id", str(uuid.uuid4()))
+        # Set here (before routing/dependencies run) so it's the ONE request ID every
+        # route, dependency, and exception handler sees for this request — deps.py's
+        # get_request_id() reads this instead of generating its own separate value.
+        request.state.request_id = request_id
         start_time = time.perf_counter()
 
         # Bind context vars for structlog (available in all log calls within this request)
