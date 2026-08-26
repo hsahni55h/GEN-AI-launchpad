@@ -41,7 +41,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from genai_template.api.deps import CurrentUser, RequestId
@@ -146,9 +146,9 @@ class ListSourcesResponse(BaseModel):
 # ─── Dependency helper ───────────────────────────────────────────────────────
 
 
-def get_ingestion_service() -> IngestionService:
-    """Resolve IngestionService from the DI container."""
-    container = ApplicationContainer()
+def get_ingestion_service(request: Request) -> IngestionService:
+    """Resolve IngestionService from the single app-wide container (built once in main.py)."""
+    container: ApplicationContainer = request.app.state.container
     return container.ingestion_service()
 
 
