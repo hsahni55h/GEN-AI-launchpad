@@ -1,4 +1,6 @@
-# Dev overrides — local development with hot reload and verbose logging.
+# Dev overrides — settings for running this app on your own machine while developing.
+# "Hot reload" = prompt files are re-read automatically when you edit them (no restart needed).
+# "Verbose logging" = every SQL query is printed to the console, to make debugging easier.
 
 api:
   debug: true
