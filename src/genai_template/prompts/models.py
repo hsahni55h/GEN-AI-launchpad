@@ -17,7 +17,14 @@ class PromptMetadata(BaseModel):
 
 
 class PromptTemplate(BaseModel):
-    """A versioned prompt template with Jinja2 content and model hints."""
+    """One prompt, as loaded from YAML or the database.
+
+    `template` is the actual prompt text, with {{ jinja }} placeholders still
+    unfilled — CompositePromptStore.render() is what fills them in.
+    `model_hints` are suggested LLM settings (temperature, max_tokens) that came
+    with this prompt; nothing enforces them, they're just carried along for
+    whoever builds the agent to use if they want.
+    """
 
     name: str
     version: str = "v1"

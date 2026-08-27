@@ -1,7 +1,9 @@
-"""Database-backed prompt store — enables runtime editing by business/admin teams.
+"""Reads prompts from a database table instead of a file.
 
-Queries the prompt_versions table for templates. Supports versioning and soft-delete.
-This allows non-engineers to tweak prompts in production via an admin UI without code deploys.
+This exists so someone (e.g. a product manager) can change a prompt's wording
+from an admin screen and have it take effect immediately, without an engineer
+editing a YAML file and redeploying the app. CompositePromptStore checks this
+store first, and only falls back to the YAML file if nothing's here.
 """
 
 from __future__ import annotations
@@ -27,7 +29,8 @@ class DbPromptStore:
         self._session_factory = session_factory
 
     async def get(self, name: str, version: str | None = None) -> PromptTemplate | None:
-        """Retrieve a prompt from the database. Returns None if not found."""
+        """Look up a prompt in the database. Returns None if it isn't there —
+        that's the signal CompositePromptStore uses to fall back to YAML."""
         async with self._session_factory() as session:
             stmt = select(PromptVersion).where(
                 PromptVersion.name == name,
@@ -53,7 +56,7 @@ class DbPromptStore:
             )
 
     async def list_versions(self, name: str) -> list[str]:
-        """List all active versions for a prompt in the database."""
+        """List every active version of a prompt stored in the database."""
         async with self._session_factory() as session:
             stmt = (
                 select(PromptVersion.version)
@@ -64,7 +67,7 @@ class DbPromptStore:
             return [row[0] for row in result.all()]
 
     async def render(self, name: str, version: str | None = None, **variables: object) -> str:
-        """Render a DB-stored prompt with Jinja2."""
+        """Look up a database-stored prompt and fill in its {{ jinja }} placeholders."""
         from jinja2 import BaseLoader, Environment
 
         template = await self.get(name, version)

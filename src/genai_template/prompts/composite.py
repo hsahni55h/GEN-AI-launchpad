@@ -1,8 +1,10 @@
 """Composite prompt store — checks DB first, falls back to YAML.
 
-Why both? The YAML store is the "source of truth" committed in version control.
-The DB store acts as an override layer so business teams can tweak prompts in
-production without requiring a code deploy. If a prompt exists in the DB, it wins.
+Why both? The YAML files are the "source of truth" that lives in version control
+and gets reviewed like normal code. The database is an optional override on top of
+that, so a prompt can be tweaked in production (e.g. by a non-engineer, from an
+admin screen) without waiting for a code deploy. If a prompt exists in the
+database, that version wins; otherwise we just use the YAML file.
 """
 
 from __future__ import annotations
@@ -18,7 +20,7 @@ logger = get_logger(__name__)
 
 
 class CompositePromptStore:
-    """Queries DB first, falls back to YAML filesystem store."""
+    """Tries the database first; if nothing's there, falls back to the YAML files."""
 
     def __init__(
         self,
@@ -30,7 +32,7 @@ class CompositePromptStore:
         self._jinja_env = Environment(loader=BaseLoader(), autoescape=False)
 
     async def get(self, name: str, version: str | None = None) -> PromptTemplate:
-        """Get a prompt — DB override takes precedence over YAML."""
+        """Look up a prompt — a database override always wins over the YAML version."""
         if self._db_store:
             db_result = await self._db_store.get(name, version)
             if db_result:
@@ -48,7 +50,7 @@ class CompositePromptStore:
         return sorted(versions)
 
     async def render(self, name: str, version: str | None = None, **variables: object) -> str:
-        """Render a prompt template with Jinja2 variables."""
+        """Look up a prompt (DB-first, YAML-fallback) and fill in its {{ jinja }} placeholders."""
         template = await self.get(name, version)
         jinja_template = self._jinja_env.from_string(template.template)
         return jinja_template.render(**variables)
