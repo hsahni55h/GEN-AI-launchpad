@@ -56,7 +56,7 @@ class ChatService:
         message: str,
         user_id: str,
         conversation_id: uuid.UUID | None = None,
-    ) -> QAAnswer:
+    ) -> tuple[uuid.UUID, QAAnswer]:
         """Process a chat message and return a structured response.
 
         Args:
@@ -66,7 +66,10 @@ class ChatService:
                 new conversation.
 
         Returns:
-            QAAnswer with answer text, citations, and confidence score.
+            A (conversation_id, QAAnswer) tuple. conversation_id is the real ID
+            this exchange was saved under — a freshly created one if none was
+            passed in — so the caller can send it back on the next turn to
+            continue this same conversation.
         """
         with start_span("chat_service.chat", {"user_id": user_id}):
             # Resolve or create the conversation. Passing the first message lets
@@ -163,7 +166,7 @@ class ChatService:
                 tokens_out=tokens_out,
             )
 
-            return result.output
+            return conversation_id, result.output
 
     async def chat_stream(
         self,

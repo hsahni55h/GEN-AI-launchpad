@@ -155,7 +155,7 @@ class OrchestrateService:
                 confidence=result.routing.confidence,
             )
 
-            return result
+            return conversation_id, result
 
     # Fan-out
     async def fan_out(
@@ -164,7 +164,7 @@ class OrchestrateService:
         user_id: str,
         agent_names: list[str],
         conversation_id: uuid.UUID | None = None,
-    ) -> FanOutResult:
+    ) -> tuple[uuid.UUID, FanOutResult]:
         """Dispatch the message to multiple agents in parallel and collect all results.
 
         Use this when you need responses from more than one agent simultaneously,
@@ -177,7 +177,9 @@ class OrchestrateService:
             conversation_id: Existing conversation UUID, or None to create one.
 
         Returns:
-            FanOutResult with:
+            A (conversation_id, FanOutResult) tuple. conversation_id is the real
+            ID this exchange was saved under — a freshly created one if none was
+            passed in. FanOutResult contains:
               - results: dict[agent_name, structured_output] for successful agents
               - errors:  dict[agent_name, error_message] for failed agents
         """
@@ -228,7 +230,7 @@ class OrchestrateService:
                 failures=len(fan_result.errors),
             )
 
-            return fan_result
+            return conversation_id, fan_result
 
 
 # Internal helpers

@@ -154,14 +154,12 @@ async def chat(
     service: ChatService = Depends(get_chat_service),
 ) -> ChatResponse:
     """Process a chat message and return a structured response (single QA agent)."""
-    answer = await service.chat(
+    conversation_id, answer = await service.chat(
         message=body.message,
         user_id=user.id,
         conversation_id=body.conversation_id,
     )
-    # Determine conversation_id (could be new if not provided)
-    conv_id = body.conversation_id or uuid.uuid4()  # will be set by service
-    return ChatResponse(conversation_id=conv_id, answer=answer)
+    return ChatResponse(conversation_id=conversation_id, answer=answer)
 
 
 @router.post("/stream")
@@ -218,15 +216,14 @@ async def chat_orchestrate(
           "output": { "answer": "...", "citations": [...], "confidence": 0.85 }
         }
     """
-    result = await service.chat(
+    conversation_id, result = await service.chat(
         message=body.message,
         user_id=user.id,
         conversation_id=body.conversation_id,
         fallback_agent=body.fallback_agent,
     )
-    conv_id = body.conversation_id or uuid.uuid4()
     return OrchestrateResponse(
-        conversation_id=conv_id,
+        conversation_id=conversation_id,
         routing=result.routing,
         agent_name=result.agent_name,
         output=result.output,
@@ -267,15 +264,14 @@ async def chat_fan_out(
           "errors": {}
         }
     """
-    fan_result = await service.fan_out(
+    conversation_id, fan_result = await service.fan_out(
         message=body.message,
         user_id=user.id,
         agent_names=body.agent_names,
         conversation_id=body.conversation_id,
     )
-    conv_id = body.conversation_id or uuid.uuid4()
     return FanOutResponse(
-        conversation_id=conv_id,
+        conversation_id=conversation_id,
         results=fan_result.results,
         errors=fan_result.errors,
     )
