@@ -1,4 +1,10 @@
-"""PromptStore protocol — the contract all store implementations must satisfy."""
+"""The shape every prompt store must have.
+
+YamlPromptStore, DbPromptStore, and CompositePromptStore are three different ways
+to store prompts (files, database, or both combined), but they all offer the exact
+same three methods below. Because of that, an agent can be handed any one of them
+and doesn't need to know or care which kind it actually got.
+"""
 
 from __future__ import annotations
 
