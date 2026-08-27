@@ -1,25 +1,23 @@
-"""Orchestrate service — bridge between the /chat/orchestrate endpoint and the
+"""Orchestrate service — sits between the /chat/orchestrate endpoint and the
 multi-agent orchestrator.
 
-This service mirrors the structure of ChatService exactly — it handles all
-persistence, session management, and dependency wiring so that the API layer
-stays thin (HTTP only) and the orchestrator stays pure (no DB/Redis logic).
+This mirrors ChatService almost exactly: it handles the conversation, session
+history, and dependency wiring so that the API layer stays HTTP-only and the
+orchestrator stays free of any database/Redis logic. The only difference is
+what it calls to get an answer — AgentOrchestrator.route() or .fan_out()
+instead of a single agent.
 
-─────────────────────────────────────────────────────────────────────────────
-RESPONSIBILITIES
-─────────────────────────────────────────────────────────────────────────────
-1. Resolve or create a conversation (same as ChatService)
-2. Load message history via ConversationManager
-3. Build AgentDeps
-4. Call AgentOrchestrator.route() or .fan_out()
-5. Persist the new messages
-6. Return the result to the API handler
+For every message, it:
+1. Resolves or creates a conversation (same as ChatService)
+2. Loads message history via ConversationManager
+3. Builds AgentDeps
+4. Calls AgentOrchestrator.route() or .fan_out()
+5. Saves the new messages
+6. Returns the result to the API handler
 
-─────────────────────────────────────────────────────────────────────────────
-HOW TO EXTEND
-─────────────────────────────────────────────────────────────────────────────
-To add a new orchestration mode (e.g., conditional fan-out that only fans out
-when confidence < 0.7):
+To add a new orchestration mode (e.g. a fallback that only fans out when the
+router's confidence is low), add a method here that composes route() and
+fan_out() however you need:
 
     async def chat_with_fallback(self, message, user_id, conversation_id=None):
         result = await self.chat(message, user_id, conversation_id)
@@ -79,7 +77,6 @@ class OrchestrateService:
         self._prompt_store = prompt_store
         self._vector_store = vector_store
 
-    # ─── Route ───────────────────────────────────────────────────────────────
 
     async def chat(
         self,
@@ -160,8 +157,7 @@ class OrchestrateService:
 
             return result
 
-    # ─── Fan-out ─────────────────────────────────────────────────────────────
-
+    # Fan-out
     async def fan_out(
         self,
         message: str,
@@ -235,16 +231,14 @@ class OrchestrateService:
             return fan_result
 
 
-# ─── Internal helpers ────────────────────────────────────────────────────────
-
-
+# Internal helpers
 def _extract_text(output: Any) -> str:
-    """Best-effort extraction of a human-readable string from agent output.
+    """Pull a plain string out of whatever a specialist agent returned.
 
-    Checks for common field names used in structured output models (.answer,
-    .text, .content, .summary) before falling back to str().
-
-    Add new field names here if your specialist agents use different conventions.
+    Different specialist agents return different structured output types, so
+    there's no single guaranteed field. This checks common field names (answer,
+    text, content, summary) and falls back to str() if none match — add a name
+    here if your agent uses a different convention.
     """
     for attr in ("answer", "text", "content", "summary", "result"):
         if hasattr(output, attr):
@@ -255,11 +249,11 @@ def _extract_text(output: Any) -> str:
 
 
 def _summarise_fan_out(results: dict[str, Any], errors: dict[str, str]) -> str:
-    """Build a concise multi-line summary of fan-out results for persistence.
+    """Turn fan-out results into one readable block of text, for storing in history.
 
-    This is stored in the conversation history so future context windows can
-    see what all agents said.  It is NOT returned to the API caller — callers
-    get the full FanOutResult with strongly-typed outputs.
+    This text is what gets saved as the conversation's "assistant" turn so future
+    messages have context on what happened. It's not what's returned to the API
+    caller — that gets the full FanOutResult with each agent's real, structured output.
     """
     parts: list[str] = []
     for name, output in results.items():
