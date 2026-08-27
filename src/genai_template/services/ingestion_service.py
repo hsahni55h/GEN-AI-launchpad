@@ -1,29 +1,14 @@
-"""Ingestion service — the complete RAG ingestion pipeline.
+"""Ingestion service — the full RAG ingestion pipeline: chunk, embed, store.
 
-This service wires together chunking, embedding, and vector store upsert into
-a single callable that takes raw text and returns stored document IDs.
+This service takes raw text and turns it into searchable knowledge-base entries,
+in three steps:
 
-─────────────────────────────────────────────────────────────────────────────
-THE PIPELINE
-─────────────────────────────────────────────────────────────────────────────
-    ingest_text("Our refund policy is...", source="policy.pdf")
-         │
-         ▼
-    1. chunk_document()  — split text into overlapping chunks
-         │
-         ▼
-    2. embedder.embed_batch()  — convert all chunk texts to vectors in one call
-         │
-         ▼
-    3. vector_store.upsert()  — store chunks + vectors + metadata
-         │
-         ▼
-    IngestedDocument(source="policy.pdf", chunk_count=4, document_ids=[...])
+1. chunk_document() splits the text into overlapping chunks
+2. embedder.embed_batch() converts every chunk's text into a vector, in one batched call
+3. vector_store.upsert() stores the chunks, their vectors, and any metadata
 
-─────────────────────────────────────────────────────────────────────────────
-USAGE EXAMPLE (end-to-end RAG)
-─────────────────────────────────────────────────────────────────────────────
-    # 1. Ingest a document
+Example — ingesting a document, then asking about it:
+
     result = await ingestion_service.ingest_text(
         text="Our refund policy allows returns within 30 days of purchase...",
         source="refund_policy.txt",
@@ -31,29 +16,22 @@ USAGE EXAMPLE (end-to-end RAG)
     )
     print(f"Stored {result.chunk_count} chunks with IDs: {result.document_ids}")
 
-    # 2. Ask a question (handled by QA agent via /chat endpoint)
-    # The agent calls search_knowledge_base(), which hits the vector store,
-    # which returns the relevant chunks, which the LLM uses to answer.
+    # Later, a question about this document (via the /chat endpoint) reaches the
+    # QA agent, which calls search_knowledge_base() — that's what actually
+    # queries the vector store and finds these chunks.
 
-─────────────────────────────────────────────────────────────────────────────
-SUPPORTED INPUTS
-─────────────────────────────────────────────────────────────────────────────
-  ingest_text()  — raw string (e.g. already-extracted PDF text)
-  ingest_file()  — path to a .txt or .md file
+Two ways to bring in text:
+  ingest_text() — you already have the text (e.g. extracted from a PDF elsewhere)
+  ingest_file()  — give it a path to a .txt or .md file and it reads it for you
 
-  To add more file types (PDF, DOCX, HTML):
-  1. Add a parser for the file type in _read_file()
-  2. Return extracted plain text
-  3. Let ingest_text() handle the rest
+To support more file types (PDF, DOCX, HTML), add a parser branch to
+_read_file() below that returns plain text — ingest_text() handles everything
+after that.
 
-─────────────────────────────────────────────────────────────────────────────
-DELETING DOCUMENTS
-─────────────────────────────────────────────────────────────────────────────
-The service tracks IDs internally so you can delete a document by its source:
+Deleting a document removes every chunk stored under its source name:
     await ingestion_service.delete_document("refund_policy.txt")
-
-This deletes ALL chunks with source == "refund_policy.txt" from the vector
-store.  Re-ingest the updated file to replace them.
+To update a document, just re-ingest it with the same source — that replaces
+the old chunks.
 """
 
 from __future__ import annotations
@@ -73,9 +51,7 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 
-# ─── Result model ─────────────────────────────────────────────────────────────
-
-
+# Result model
 @dataclass
 class IngestedDocument:
     """Result of a successful ingestion call.
@@ -92,9 +68,7 @@ class IngestedDocument:
     document_ids: list[str] = field(default_factory=list)
 
 
-# ─── Service ──────────────────────────────────────────────────────────────────
-
-
+# Service
 class IngestionService:
     """Orchestrates the full RAG ingestion pipeline: chunk → embed → upsert.
 
@@ -115,12 +89,11 @@ class IngestionService:
         self._vector_store = vector_store
         self._embedder = embedder
 
-        # Source → list[chunk_id] mapping, kept in memory for delete_document()
+        # Source -> list[chunk_id] mapping, kept in memory for delete_document().
         # In a production system, persist this to the database instead.
         self._source_index: dict[str, list[str]] = {}
 
-    # ─── Ingest raw text ────────────────────────────────────────────────────
-
+    # Ingest raw text
     async def ingest_text(
         self,
         text: str,
@@ -204,8 +177,7 @@ class IngestionService:
 
             return IngestedDocument(source=source, chunk_count=len(chunks), document_ids=ids)
 
-    # ─── Ingest a file ──────────────────────────────────────────────────────
-
+    # Ingest a file
     async def ingest_file(
         self,
         file_path: str | pathlib.Path,
@@ -258,8 +230,7 @@ class IngestionService:
             chunk_overlap=chunk_overlap,
         )
 
-    # ─── Delete ─────────────────────────────────────────────────────────────
-
+    # Delete
     async def delete_document(self, source: str) -> int:
         """Delete all chunks belonging to a document source.
 
@@ -292,13 +263,11 @@ class IngestionService:
         return list(self._source_index.keys())
 
 
-# ─── File reader ──────────────────────────────────────────────────────────────
-
-
+# File reader
 def _read_file(path: pathlib.Path) -> str:
     """Read a file and return its text content.
 
-    Currently supports plain text (.txt) and markdown (.md).
+    Currently supports plain text (.txt), markdown (.md), and reStructuredText (.rst).
     Extend this function to add more file types.
 
     Args:
@@ -310,16 +279,14 @@ def _read_file(path: pathlib.Path) -> str:
     Raises:
         ValueError: If the file extension is not supported.
 
-    ── HOW TO ADD PDF SUPPORT ────────────────────────────────────────────────
-    Install pypdf: pip install pypdf
+    To add PDF support, install pypdf (pip install pypdf) and add:
 
         elif suffix == ".pdf":
             import pypdf
             reader = pypdf.PdfReader(str(path))
             return "\\n\\n".join(page.extract_text() for page in reader.pages)
 
-    ── HOW TO ADD DOCX SUPPORT ──────────────────────────────────────────────
-    Install python-docx: pip install python-docx
+    To add DOCX support, install python-docx (pip install python-docx) and add:
 
         elif suffix == ".docx":
             from docx import Document
@@ -331,7 +298,7 @@ def _read_file(path: pathlib.Path) -> str:
     if suffix in (".txt", ".md", ".rst"):
         return path.read_text(encoding="utf-8")
 
-    # ── Add more file types here ───────────────────────────────────────────
+    # Add more file types here, e.g.:
     # elif suffix == ".pdf":   ...
     # elif suffix == ".docx":  ...
     # elif suffix == ".html":  ...
