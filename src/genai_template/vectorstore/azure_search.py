@@ -1,11 +1,9 @@
 """Azure AI Search adapter — hybrid search (BM25 + vector + semantic ranker).
 
-This is the chapter's default vector store. It supports:
-- Pure vector search (embedding-based similarity)
-- Hybrid search (BM25 keyword + vector)
-- Semantic ranker (Azure's built-in re-ranking for improved relevance)
-
-To use: install the [azure] extra (`uv sync --extra azure`) and provide
+This is the default vector store. It supports pure vector search
+(embedding-based similarity), hybrid search (BM25 keyword + vector), and a
+semantic ranker (Azure's built-in re-ranking for improved relevance). To use:
+install the [azure] extra (`uv sync --extra azure`) and provide
 AZURE_SEARCH_ENDPOINT and AZURE_SEARCH_API_KEY in environment variables.
 """
 
@@ -59,7 +57,16 @@ class AzureAISearchStore:
         top_k: int = 5,
         filters: dict[str, object] | None = None,
     ) -> list[SearchResult]:
-        """Perform hybrid search with optional semantic ranking."""
+        """Perform hybrid search with optional semantic ranking.
+
+        Args:
+            query: Natural-language search query.
+            top_k: Maximum number of results to return. Default: 5.
+            filters: Optional metadata filters to narrow the search.
+
+        Returns:
+            Up to top_k SearchResult objects, ordered by relevance.
+        """
         if not self._client:
             logger.warning("Search client not available — returning empty results")
             return []
@@ -85,7 +92,14 @@ class AzureAISearchStore:
         return []
 
     async def upsert(self, documents: list[dict[str, object]]) -> list[str]:
-        """Upsert documents into the Azure AI Search index."""
+        """Upsert documents into the Azure AI Search index.
+
+        Args:
+            documents: Documents to insert or update.
+
+        Returns:
+            List of IDs for the upserted documents.
+        """
         if not self._client:
             return []
 
@@ -97,7 +111,11 @@ class AzureAISearchStore:
         return []
 
     async def delete(self, ids: list[str]) -> None:
-        """Delete documents from the index by ID."""
+        """Delete documents from the index by ID.
+
+        Args:
+            ids: IDs of the documents to delete.
+        """
         if not self._client:
             return
 

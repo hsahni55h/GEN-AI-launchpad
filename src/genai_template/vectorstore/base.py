@@ -29,16 +29,36 @@ class VectorStore(Protocol):
         top_k: int = 5,
         filters: dict[str, object] | None = None,
     ) -> list[SearchResult]:
-        """Perform semantic (and optionally hybrid) search."""
+        """Perform semantic (and optionally hybrid) search.
+
+        Args:
+            query: Natural-language search query.
+            top_k: Maximum number of results to return. Default: 5.
+            filters: Optional metadata filters to narrow the search.
+
+        Returns:
+            Up to top_k SearchResult objects, ordered by relevance.
+        """
         ...
 
     async def upsert(
         self,
         documents: list[dict[str, object]],
     ) -> list[str]:
-        """Upsert documents into the vector store. Returns list of IDs."""
+        """Upsert documents into the vector store.
+
+        Args:
+            documents: Documents to insert or update.
+
+        Returns:
+            List of IDs for the upserted documents.
+        """
         ...
 
     async def delete(self, ids: list[str]) -> None:
-        """Delete documents by their IDs."""
+        """Delete documents by their IDs.
+
+        Args:
+            ids: IDs of the documents to delete.
+        """
         ...
