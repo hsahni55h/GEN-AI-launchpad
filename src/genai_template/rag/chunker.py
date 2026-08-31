@@ -1,8 +1,8 @@
 """Text chunking — split documents into overlapping pieces for the vector store.
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 WHY CHUNKING MATTERS
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 Embedding models have a token limit (typically 512–8192 tokens).  A long
 document like a PDF or a web page must be split into smaller pieces before
 embedding.  Those pieces — "chunks" — are what gets stored in the vector store
@@ -15,9 +15,9 @@ Good chunking directly impacts RAG quality:
   • Good overlap      → each chunk shares some text with its neighbours,
                         ensuring boundary content is always retrievable
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 STRATEGIES
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
   fixed      — Split every chunk_size characters with overlap.  Fast,
                predictable, works well for any document type.  Best default.
 
@@ -25,9 +25,9 @@ STRATEGIES
                semantically coherent chunks for prose documents (articles,
                policies, documentation).  Less predictable chunk sizes.
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 CHOOSING CHUNK SIZE AND OVERLAP
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 A good starting point:
     chunk_size   = 512  characters (~128 tokens)
     chunk_overlap = 64  characters (~16 tokens, ~12% of chunk)
@@ -43,9 +43,9 @@ For short FAQ-style documents:
 Rule of thumb: overlap should be 10-15% of chunk_size so boundary content
 is always covered by at least one chunk.
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 USAGE
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
     from genai_template.rag.chunker import chunk_document
 
     chunks = chunk_document(
@@ -70,9 +70,7 @@ from genai_template.observability.logging import get_logger
 
 logger = get_logger(__name__)
 
-# ─── Chunk model ──────────────────────────────────────────────────────────────
-
-
+# ─── Chunk model ─────────────────────────────────────────────────────────────
 @dataclass
 class Chunk:
     """A single text chunk ready for embedding and storage.
@@ -125,8 +123,6 @@ class Chunk:
 
 
 # ─── Strategy: fixed-size ────────────────────────────────────────────────────
-
-
 def chunk_fixed(
     text: str,
     chunk_size: int = 512,
@@ -195,9 +191,7 @@ def chunk_fixed(
     return chunks
 
 
-# ─── Strategy: paragraph ────────────────────────────────────────────────────
-
-
+# ─── Strategy: paragraph ─────────────────────────────────────────────────────
 def chunk_paragraphs(
     text: str,
     max_chunk_size: int = 1024,
@@ -311,9 +305,7 @@ def chunk_paragraphs(
     return chunks
 
 
-# ─── Dispatcher ───────────────────────────────────────────────────────────────
-
-
+# ─── Dispatcher ──────────────────────────────────────────────────────────────
 def chunk_document(
     text: str,
     strategy: Literal["fixed", "paragraph"] = "fixed",

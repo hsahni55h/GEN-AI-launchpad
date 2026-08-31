@@ -4,9 +4,9 @@ Embeddings are the bridge between raw text and the vector store.  Every chunk
 you ingest and every query you search with must pass through an embedding model
 to become a list of floats that the vector store can compare by similarity.
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 PROVIDERS
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
   fake         — Returns zero vectors.  No API calls, no dependencies.
                  Use in dev (in_memory vector store doesn't need real embeddings)
                  and in tests.  DO NOT use with Azure Search or Qdrant.
@@ -19,9 +19,9 @@ PROVIDERS
                            LLM__AZURE_OPENAI_API_KEY env vars.
                  Set embedding.azure_deployment to your deployment name.
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 CONFIGURATION
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 In config/base.yaml:
     embedding:
       provider: "fake"            # fake | openai | azure_openai
@@ -34,9 +34,9 @@ Secrets come from environment variables — never from YAML:
     LLM__AZURE_OPENAI_ENDPOINT=https://...
     LLM__AZURE_OPENAI_API_KEY=...
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 ADDING A NEW PROVIDER
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 1. Add your provider name to the Literal in EmbeddingSettings (settings.py)
 2. Subclass EmbeddingService and implement _embed_batch_raw()
 3. Add a branch for it in build_embedder() below
@@ -63,9 +63,7 @@ logger = get_logger(__name__)
 Embedding = list[float]
 
 
-# ─── Abstract base ────────────────────────────────────────────────────────────
-
-
+# ─── Abstract base ───────────────────────────────────────────────────────────
 class EmbeddingService(ABC):
     """Base class for all embedding providers.
 
@@ -133,8 +131,6 @@ class EmbeddingService(ABC):
 
 
 # ─── Fake provider (dev / testing) ───────────────────────────────────────────
-
-
 class FakeEmbeddingService(EmbeddingService):
     """Returns zero vectors — no API calls, no external dependencies.
 
@@ -154,8 +150,6 @@ class FakeEmbeddingService(EmbeddingService):
 
 
 # ─── OpenAI provider ─────────────────────────────────────────────────────────
-
-
 class OpenAIEmbeddingService(EmbeddingService):
     """Calls the OpenAI Embeddings API (text-embedding-3-small by default).
 
@@ -202,9 +196,7 @@ class OpenAIEmbeddingService(EmbeddingService):
         return [item.embedding for item in response.data]
 
 
-# ─── Azure OpenAI provider ────────────────────────────────────────────────────
-
-
+# ─── Azure OpenAI provider ───────────────────────────────────────────────────
 class AzureOpenAIEmbeddingService(EmbeddingService):
     """Calls an Azure OpenAI embedding deployment.
 
@@ -258,9 +250,7 @@ class AzureOpenAIEmbeddingService(EmbeddingService):
         return [item.embedding for item in response.data]
 
 
-# ─── Factory ──────────────────────────────────────────────────────────────────
-
-
+# ─── Factory ─────────────────────────────────────────────────────────────────
 def build_embedder(settings: EmbeddingSettings) -> EmbeddingService:
     """Build the appropriate EmbeddingService from configuration.
 
