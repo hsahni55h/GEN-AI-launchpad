@@ -34,7 +34,12 @@ def _add_otel_context(logger: WrappedLogger, method_name: str, event_dict: Event
 
 
 def setup_logging(settings: Settings) -> None:
-    """Configure structlog and stdlib logging based on environment."""
+    """Configure structlog and stdlib logging based on environment.
+
+    Args:
+        settings: Application settings, used to determine the current
+            environment (dev vs. other) and select the log renderer accordingly.
+    """
     is_dev = settings.env == "dev"
 
     shared_processors: list[structlog.types.Processor] = [
@@ -84,5 +89,12 @@ def setup_logging(settings: Settings) -> None:
 
 
 def get_logger(name: str | None = None) -> structlog.stdlib.BoundLogger:
-    """Get a bound structlog logger."""
+    """Get a bound structlog logger.
+
+    Args:
+        name: Optional logger name. Default: None.
+
+    Returns:
+        A bound structlog logger instance.
+    """
     return structlog.get_logger(name)  # type: ignore[no-any-return]
