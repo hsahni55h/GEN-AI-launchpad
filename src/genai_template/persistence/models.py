@@ -1,9 +1,14 @@
-"""SQLAlchemy ORM models for durable persistence.
+"""SQLAlchemy ORM models for durable persistence — the actual database schema.
 
-Tables:
-- conversations: top-level conversation metadata
-- messages: individual turns within a conversation
-- prompt_versions: versioned prompt templates (for DB-backed prompt store)
+Three tables:
+- conversations:    one row per conversation (a chat session)
+- messages:         one row per turn (user message, assistant reply, etc.) in a conversation
+- prompt_versions:  prompt text stored in the database, so it can be overridden
+                     without editing the YAML files in prompts/ (see prompts/db_store.py)
+
+This file only defines the shape of the data. Nothing here decides *when* to
+create a conversation or *how* to load history — that logic lives one layer
+up, in memory/conversation_repo.py and memory/manager.py.
 """
 
 from __future__ import annotations
@@ -28,14 +33,25 @@ class Conversation(Base):
     __tablename__ = "conversations"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    # index=True: conversations are frequently looked up "give me all of this
+    # user's conversations", so an index keeps that query fast as the table grows.
     user_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     title: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Named metadata_ (with underscore) in Python only — SQLAlchemy's own Base
+    # class already reserves the plain name "metadata" for its internal use.
+    # The actual database column is still just called "metadata".
     metadata_: Mapped[dict[str, object] | None] = mapped_column("metadata", JSON, nullable=True)
+    # server_default=func.now(): the DATABASE sets this timestamp on insert, not
+    # Python, so it's correct even if this app's server clock is wrong.
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
+    # cascade="all, delete-orphan": deleting a Conversation object in Python also
+    # deletes its Message rows. Message's ForeignKey below adds the same rule at
+    # the database level too, so deletion works even if some other tool bypasses
+    # this Python code and deletes a conversation directly in SQL.
     messages: Mapped[list[Message]] = relationship(
         "Message", back_populates="conversation", cascade="all, delete-orphan"
     )
@@ -47,6 +63,9 @@ class Message(Base):
     __tablename__ = "messages"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    # ondelete="CASCADE": the database-level twin of Conversation.messages'
+    # cascade above — deleting a conversation row always deletes its messages,
+    # even from raw SQL that doesn't go through this Python code.
     conversation_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("conversations.id", ondelete="CASCADE"), index=True
     )
@@ -54,6 +73,8 @@ class Message(Base):
         String(50), nullable=False
     )  # user | assistant | system | tool
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    # What tool the agent called, and what it got back — stored as JSON so you
+    # can inspect exactly what happened during a turn, not just the final reply.
     tool_calls: Mapped[dict[str, object] | None] = mapped_column(JSON, nullable=True)
     tool_results: Mapped[dict[str, object] | None] = mapped_column(JSON, nullable=True)
     model: Mapped[str | None] = mapped_column(String(100), nullable=True)
@@ -61,6 +82,8 @@ class Message(Base):
     tokens_out: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cost: Mapped[float | None] = mapped_column(Float, nullable=True)
     latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Which system prompt version produced this reply — useful for answering
+    # "did answers get better or worse after we changed the prompt?" later.
     prompt_version: Mapped[str | None] = mapped_column(String(100), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -81,6 +104,9 @@ class PromptVersion(Base):
     template: Mapped[str] = mapped_column(Text, nullable=False)
     model_hints: Mapped[dict[str, object] | None] = mapped_column(JSON, nullable=True)
     metadata_: Mapped[dict[str, object] | None] = mapped_column("metadata", JSON, nullable=True)
+    # Soft-delete flag: an old version is marked inactive rather than deleted,
+    # so past prompt history is never lost. DbPromptStore only ever reads rows
+    # where is_active is True.
     is_active: Mapped[bool] = mapped_column(default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     created_by: Mapped[str | None] = mapped_column(String(255), nullable=True)

@@ -1,7 +1,12 @@
-"""Async SQLAlchemy engine and session factory.
+"""Sets up the connection to Postgres \u2014 the engine and the session factory.
 
-Provides lifespan hooks for initializing and tearing down the database engine.
-Uses asyncpg for production, aiosqlite for testing.
+An "engine" is the connection pool itself. A "session" is one unit of work
+(a handful of queries, then a commit) borrowed from that pool. containers.py
+builds one engine and one session factory for the whole app's lifetime; every
+request borrows a session from the factory rather than opening a new
+connection each time.
+
+Uses asyncpg for production, aiosqlite for testing (see tests/conftest.py).
 """
 
 from __future__ import annotations
@@ -17,7 +22,7 @@ if TYPE_CHECKING:
 
 
 def create_engine(settings: DatabaseSettings) -> AsyncEngine:
-    """Create an async SQLAlchemy engine from settings."""
+    """Create the async connection pool to Postgres, from the database.* settings."""
     return create_async_engine(
         settings.url,
         echo=settings.echo,
@@ -29,10 +34,16 @@ def create_engine(settings: DatabaseSettings) -> AsyncEngine:
 
 
 def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
-    """Create an async session factory bound to the given engine."""
+    """Create a factory that hands out a new session, bound to the given engine, on demand."""
+    # expire_on_commit=False: normally, right after commit(), SQLAlchemy marks
+    # every loaded object "stale" so touching its fields triggers a fresh query.
+    # In async code that re-query can't happen safely once the session that
+    # loaded the data has closed, so this keeps using the data already in
+    # memory instead \u2014 without it, reading a message's fields after its
+    # session has ended would raise a confusing error.
     return async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
 
 async def dispose_engine(engine: AsyncEngine) -> None:
-    """Dispose the engine, closing all pooled connections."""
+    """Close every pooled connection \u2014 called once, on app shutdown."""
     await engine.dispose()
