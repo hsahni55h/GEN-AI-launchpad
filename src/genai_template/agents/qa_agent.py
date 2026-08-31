@@ -14,9 +14,9 @@ To create a new agent, copy this file and:
 4. Wire it in containers.py
 5. Call it from a service
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 MCP TOOLS
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 When mcp.enabled is True and mcp.client_servers has entries in config,
 this agent automatically gains access to those external MCP tools alongside
 its built-in search_knowledge_base tool.  The LLM decides which tools to use
@@ -42,8 +42,6 @@ logger = get_logger(__name__)
 
 
 # ─── Structured Output Models ────────────────────────────────────────────────
-
-
 class Citation(BaseModel):
     """A citation referencing a source document."""
 
@@ -67,8 +65,6 @@ class QAAnswer(BaseModel):
 
 
 # ─── Agent Construction ──────────────────────────────────────────────────────
-
-
 def create_qa_agent(
     model: object,
     mcp_servers: list[Any] | None = None,
@@ -103,7 +99,6 @@ def create_qa_agent(
         logger.info("QA agent created with MCP servers", mcp_server_count=len(mcp_servers))
 
     # ─── Dynamic system instructions from prompt store ───────────────────────
-
     @agent.system_prompt
     async def load_system_prompt(ctx: RunContext[AgentDeps]) -> str:
         """Load system instructions from the prompt store (DB → YAML fallback)."""
@@ -118,7 +113,6 @@ def create_qa_agent(
             )
 
     # ─── Register tools ──────────────────────────────────────────────────────
-
     agent.tool(search_knowledge_base)
 
     return agent

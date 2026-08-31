@@ -6,9 +6,9 @@ calls happen sequentially by default.  This module provides a helper that
 lets you kick off multiple async operations at the same time from inside a
 single tool function.
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 WHEN TO USE THIS
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 Use run_tools_parallel when a SINGLE tool needs to aggregate results from
 multiple async sources.  Example: a "research" tool that simultaneously
 queries the knowledge base, calls an external REST API, and reads a cache.
@@ -24,9 +24,9 @@ same message to multiple *agents* in parallel.  The right abstraction:
   │  → use AgentOrchestrator.fan_out() in the service layer         │
   └─────────────────────────────────────────────────────────────────┘
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 USAGE EXAMPLE
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 
     from genai_template.agents.tools.parallel import run_tools_parallel
 
