@@ -1,8 +1,8 @@
 """Token counting and context-window management utilities.
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 WHY THIS FILE EXISTS
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 Every LLM has a maximum context window — a hard limit on how many tokens it
 can process in one call.  If you pass more tokens than the limit, the API
 call fails.  Even before hitting the hard limit, very long contexts slow
@@ -14,9 +14,9 @@ This module provides the tools to:
   3. Trim a message list to fit within a token budget (windowing).
   4. Identify whether a conversation needs summarization.
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 ABOUT TOKEN ESTIMATION
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 Exact token counting requires the tokenizer for the specific model being used
 (e.g., tiktoken for GPT-4, sentencepiece for Gemini).  Requiring a tokenizer
 library would add a heavy dependency and couple this module to a specific
@@ -40,9 +40,9 @@ swap in tiktoken:
 The rest of this module works with either implementation because it only
 calls estimate_tokens() — you only need to change that one function.
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 ABOUT THE SUMMARY MARKER
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 When a long conversation is compressed via rolling summarization, the old
 messages are replaced by a single "summary" turn.  We use the role
 "summary" (not "user" or "assistant") so that:
@@ -56,7 +56,6 @@ from __future__ import annotations
 from typing import TypedDict
 
 # ─── Constants ───────────────────────────────────────────────────────────────
-
 # Characters per token — the conversion factor used throughout this module.
 # Increase to 3 for non-English text (Japanese, Arabic, etc.) which tends to
 # use more tokens per character.  Decrease to 5 for very technical/code content
@@ -69,8 +68,6 @@ SUMMARY_ROLE: str = "summary"
 
 
 # ─── Type Alias for Message Dicts ────────────────────────────────────────────
-
-
 class MessageDict(TypedDict, total=False):
     """Type hint for the dict format Pydantic AI and our persistence layer use.
 
@@ -84,8 +81,6 @@ class MessageDict(TypedDict, total=False):
 
 
 # ─── Token Estimation ────────────────────────────────────────────────────────
-
-
 def estimate_tokens(text: str) -> int:
     """Estimate the number of tokens a string will use.
 
@@ -151,8 +146,6 @@ def estimate_messages_tokens(messages: list[MessageDict]) -> int:
 
 
 # ─── Context Windowing ───────────────────────────────────────────────────────
-
-
 def window_to_token_budget(
     messages: list[MessageDict],
     max_tokens: int,
@@ -223,8 +216,6 @@ def window_to_token_budget(
 
 
 # ─── Summarization Helpers ───────────────────────────────────────────────────
-
-
 def split_for_summarization(
     messages: list[MessageDict],
     keep_last_n: int = 10,

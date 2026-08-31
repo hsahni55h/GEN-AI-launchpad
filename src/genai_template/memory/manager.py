@@ -1,9 +1,9 @@
 """Conversation manager — coordinates loading, persisting, windowing, and summarising
 conversation history.
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 WHAT THIS CLASS DOES
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 ConversationManager is the single entry point for all conversation state
 operations.  The services (ChatService, OrchestrateService) only talk to
 this class — they never touch the cache or repo directly.
@@ -17,9 +17,9 @@ Responsibilities:
   5. CREATE  — create new conversations with optional auto-generated titles
   6. LIST    — fetch a user's conversation list for display
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 ARCHITECTURE — WHY TWO STORES?
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
                ┌──────────────┐         ┌──────────────┐
   requests ──▶ │ SessionCache │ ──miss──▶│ConversationRepo│
                │   (Redis)    │         │  (Postgres)  │
@@ -34,9 +34,9 @@ DB would become the bottleneck.
 Postgres is the source of truth.  If Redis restarts or a key expires, the
 full history is always recoverable from the database.
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 ROLLING SUMMARISATION
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 Without summarisation, passing a long conversation to an LLM is risky:
   - Past a certain length, the API call fails (context window exceeded).
   - Even before that limit, very long contexts are slower and more expensive.
@@ -58,9 +58,9 @@ the service layer rather than having it happen automatically on load.  This
 keeps the load path fast and predictable, and gives you full control over
 when (and with which LLM) summarisation happens.
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 HOW TO TRIGGER SUMMARISATION FROM YOUR SERVICE
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
     from genai_template.memory.manager import Summarizer
 
     async def my_summarizer(messages: list[dict]) -> str:
@@ -101,7 +101,6 @@ from genai_template.observability.logging import get_logger
 logger = get_logger(__name__)
 
 # ─── Type Aliases ────────────────────────────────────────────────────────────
-
 # A summarizer is any async callable that takes a list of messages and returns
 # a string summary.  This keeps ConversationManager decoupled from any specific
 # LLM library — the caller decides how summarisation is performed.
@@ -143,7 +142,6 @@ class ConversationManager:
         self._default_token_budget = default_token_budget
 
     # ─── Load ────────────────────────────────────────────────────────────────
-
     async def load(
         self,
         conversation_id: uuid.UUID,
@@ -151,8 +149,6 @@ class ConversationManager:
     ) -> list[MessageDict]:
         """Load conversation history with automatic token-aware windowing.
 
-        HOW IT WORKS
-        ────────────
         1. Check Redis first (O(1) lookup).
         2. On cache miss, load from Postgres and repopulate Redis.
         3. Apply token windowing — trim oldest messages if the history
@@ -226,7 +222,6 @@ class ConversationManager:
         ]
 
     # ─── Append ──────────────────────────────────────────────────────────────
-
     async def append(
         self,
         conversation_id: uuid.UUID,
@@ -289,7 +284,6 @@ class ConversationManager:
             )
 
     # ─── Create ──────────────────────────────────────────────────────────────
-
     async def create_conversation(
         self,
         user_id: str,
@@ -298,8 +292,6 @@ class ConversationManager:
     ) -> uuid.UUID:
         """Create a new conversation and return its UUID.
 
-        AUTO-TITLE
-        ──────────
         If no explicit title is provided but a first_message is given,
         a title is auto-generated from the first 72 characters of the message.
         This gives conversations a human-readable name in the database without
@@ -334,7 +326,6 @@ class ConversationManager:
         return conversation.id
 
     # ─── List ────────────────────────────────────────────────────────────────
-
     async def get_user_conversations(
         self,
         user_id: str,
@@ -375,7 +366,6 @@ class ConversationManager:
         ]
 
     # ─── Summarisation ───────────────────────────────────────────────────────
-
     async def summarize_if_needed(
         self,
         conversation_id: uuid.UUID,
@@ -388,8 +378,6 @@ class ConversationManager:
         This method is safe to call after every turn — it checks the token
         count first and does nothing if the conversation is still short enough.
 
-        HOW IT WORKS
-        ────────────
         1. Load the current cached messages.
         2. Estimate total token count.
         3. If over threshold_tokens, split into (old_messages, recent_messages).
@@ -400,8 +388,6 @@ class ConversationManager:
         The new Postgres state after summarisation:
             [summary_message, msg41, msg42, ..., msg50]  ← summary + recent
 
-        WHEN TO CALL THIS
-        ─────────────────
         Recommended: call after the assistant's response is persisted, once per
         turn.  Since the method returns immediately when under the threshold,
         the overhead is just one Redis LRANGE call for short conversations.
@@ -412,8 +398,6 @@ class ConversationManager:
                 summarizer=my_summarizer,
             )
 
-        PROVIDING A SUMMARIZER
-        ──────────────────────
         The summarizer is an async function you provide — the manager stays
         decoupled from any specific LLM.  See the module docstring for an
         example implementation.  If summarizer=None, the method logs a
@@ -518,8 +502,6 @@ class ConversationManager:
 
 
 # ─── Private Helpers ─────────────────────────────────────────────────────────
-
-
 def _apply_window(messages: list[MessageDict], budget: int) -> list[MessageDict]:
     """Apply token windowing if budget > 0, otherwise return messages unchanged."""
     if budget <= 0:
