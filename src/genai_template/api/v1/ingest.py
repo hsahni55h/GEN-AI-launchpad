@@ -7,9 +7,9 @@ These endpoints give you a REST interface to the RAG ingestion pipeline:
   DELETE /ingest/{source}      — Remove all chunks for a document source
   GET    /ingest/sources        — List all ingested sources (in-memory, this session)
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 QUICK START — complete RAG workflow
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 1. Ingest a document:
     POST /api/v1/ingest
     {
@@ -24,9 +24,9 @@ QUICK START — complete RAG workflow
 3. Remove the document later:
     DELETE /api/v1/ingest/refund_policy.txt
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 CHUNKING PARAMETERS
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 The request body accepts optional chunking parameters so callers can tune
 quality for their document type:
 
@@ -52,8 +52,6 @@ router = APIRouter(prefix="/ingest", tags=["ingestion"])
 
 
 # ─── Request / Response Models ───────────────────────────────────────────────
-
-
 class IngestTextRequest(BaseModel):
     """Request body for POST /ingest."""
 
@@ -144,8 +142,6 @@ class ListSourcesResponse(BaseModel):
 
 
 # ─── Dependency helper ───────────────────────────────────────────────────────
-
-
 def get_ingestion_service(request: Request) -> IngestionService:
     """Resolve IngestionService from the single app-wide container (built once in main.py)."""
     container: ApplicationContainer = request.app.state.container
@@ -153,8 +149,6 @@ def get_ingestion_service(request: Request) -> IngestionService:
 
 
 # ─── Endpoints ───────────────────────────────────────────────────────────────
-
-
 @router.post("", response_model=IngestResponse, status_code=status.HTTP_201_CREATED)
 async def ingest_text(
     body: IngestTextRequest,
