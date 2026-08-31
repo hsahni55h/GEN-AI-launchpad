@@ -12,7 +12,7 @@ resumed from here if the session is interrupted.
 - [x] src/genai_template/prompts/
 - [x] src/genai_template/memory/
 - [x] src/genai_template/rag/
-- [ ] src/genai_template/mcp/
+- [x] src/genai_template/mcp/
 - [ ] src/genai_template/agents/
 - [ ] src/genai_template/services/
 - [ ] src/genai_template/api/
