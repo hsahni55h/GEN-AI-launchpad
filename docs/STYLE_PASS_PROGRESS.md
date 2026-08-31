@@ -11,7 +11,7 @@ resumed from here if the session is interrupted.
 - [x] src/genai_template/vectorstore/
 - [x] src/genai_template/prompts/
 - [x] src/genai_template/memory/
-- [ ] src/genai_template/rag/
+- [x] src/genai_template/rag/
 - [ ] src/genai_template/mcp/
 - [ ] src/genai_template/agents/
 - [ ] src/genai_template/services/
