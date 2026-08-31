@@ -1,9 +1,10 @@
 """MCP (Model Context Protocol) integration layer.
 
-This package provides two complementary capabilities:
+This package provides two complementary capabilities.
 
-Direction 1 — Your app as an MCP CLIENT (consuming external tools)
-───────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
+DIRECTION 1 — YOUR APP AS AN MCP CLIENT (CONSUMING EXTERNAL TOOLS)
+───────────────────────────────────────────────────────────────────────────────
 Connect your Pydantic AI agents to any MCP server in the ecosystem
 (GitHub, Slack, filesystem, databases, web search, etc.) without writing
 custom tool code.  Configure server connections in base.yaml/dev.yaml and
@@ -11,8 +12,9 @@ they become available to your agents automatically.
 
     See: mcp/client.py, mcp/settings.py
 
-Direction 2 — Your app as an MCP SERVER (exposing capabilities)
-────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
+DIRECTION 2 — YOUR APP AS AN MCP SERVER (EXPOSING CAPABILITIES)
+───────────────────────────────────────────────────────────────────────────────
 Expose your chat and knowledge-base capabilities so external MCP clients
 (Claude Desktop, other AI apps) can call them as tools.
 

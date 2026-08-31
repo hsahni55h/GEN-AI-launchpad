@@ -5,9 +5,9 @@ MCP support.  It takes a list of MCPServerConfig objects (from settings) and
 returns ready-to-use Pydantic AI MCP server objects that you can pass directly
 to any Agent via the `mcp_servers` parameter.
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 HOW THIS FITS INTO THE AGENT LIFECYCLE
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 Pydantic AI agents discover MCP tools at the start of each run, not at
 creation time.  So the flow is:
 
@@ -21,9 +21,9 @@ creation time.  So the flow is:
         a regular tool and an MCP tool
     8.  After the run, Pydantic AI closes the MCP connections cleanly
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 HOW TO USE IN AN AGENT FACTORY
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 Agent factories (like create_qa_agent) accept an optional `mcp_servers`
 parameter.  Pass the list from the DI container:
 
@@ -44,9 +44,9 @@ parameter.  Pass the list from the DI container:
         agent = Agent(model, output_type=MyOutput, mcp_servers=mcp_servers or [])
         ...
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 REAL-WORLD EXAMPLES
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 After adding to your config (see mcp/settings.py for full config reference),
 your agent can use these tools like any other:
 
