@@ -69,3 +69,6 @@ Desktop.ini
 compose.override.yaml
 compose.override.yml
 docker-compose.override.yml
+
+# Copilot repo instructions (local only)
+.github/copilot-instructions.md
