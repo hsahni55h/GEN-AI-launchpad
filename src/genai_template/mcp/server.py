@@ -4,9 +4,9 @@ Running this server lets Claude Desktop, other AI apps, or any MCP-compatible
 tool use your knowledge base and chat capabilities as first-class tools —
 without calling your REST API directly.
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 QUICK START
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 1.  Install the mcp extra:
         pip install 'genai-template[mcp]'
         # or: uv add mcp
@@ -23,9 +23,9 @@ QUICK START
 4.  Or run as HTTP (for team/remote deployments):
         python -m genai_template.mcp.server --transport http --port 8001
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 CLAUDE DESKTOP INTEGRATION
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 Add this to your claude_desktop_config.json:
 
     {
@@ -45,9 +45,9 @@ Add this to your claude_desktop_config.json:
 
 After restarting Claude Desktop, you'll see the tools in the hammer menu.
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 WHAT'S EXPOSED
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 Tools (callable actions):
   • chat                   — Send a message and get a structured AI response
   • search_knowledge_base  — Query the vector store directly
@@ -55,9 +55,9 @@ Tools (callable actions):
 Resources (readable data):
   • conversation://{id}    — Read the message history of a conversation
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 HOW TO ADD MORE TOOLS
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 Use the @mcp.tool() decorator.  The function's docstring becomes the tool
 description that clients (and LLMs) see.
 
@@ -68,9 +68,9 @@ description that clients (and LLMs) see.
         result = await some_service.do_something(param)
         return str(result)
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 DESIGN NOTES
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 - The server is intentionally stateless between tool calls.  Each call to
   `chat` creates a fresh agent run (no conversation memory is maintained
   through the MCP server itself).  If you need multi-turn memory, use the
@@ -97,9 +97,7 @@ from genai_template.settings import get_settings
 logger = get_logger(__name__)
 
 
-# ─── Server setup ─────────────────────────────────────────────────────────────
-
-
+# ─── Server setup ────────────────────────────────────────────────────────────
 def _create_mcp_server() -> Any:
     """Build and return a configured FastMCP server instance.
 
@@ -336,9 +334,7 @@ def _register_resources(mcp: Any, settings: Any) -> None:
     #       return json.dumps(data, indent=2)
 
 
-# ─── Entry point ──────────────────────────────────────────────────────────────
-
-
+# ─── Entry point ─────────────────────────────────────────────────────────────
 def main() -> None:
     """Parse CLI arguments and run the MCP server.
 
