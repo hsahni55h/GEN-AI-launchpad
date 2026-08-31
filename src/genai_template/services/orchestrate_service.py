@@ -87,7 +87,7 @@ class OrchestrateService:
         user_id: str,
         conversation_id: uuid.UUID | None = None,
         fallback_agent: str | None = None,
-    ) -> OrchestratorResult:
+    ) -> tuple[uuid.UUID, OrchestratorResult]:
         """Route the message to the best specialist agent and persist the exchange.
 
         This is the primary entry point for the /chat/orchestrate endpoint.
@@ -101,7 +101,9 @@ class OrchestrateService:
                 "qa".  If None and routing fails, a ValueError is raised.
 
         Returns:
-            OrchestratorResult containing:
+            A (conversation_id, OrchestratorResult) tuple. conversation_id is the
+            real ID this exchange was saved under — a freshly created one if none
+            was passed in. OrchestratorResult contains:
               - routing: IntentClassification (intent, delegate_to, confidence, reasoning)
               - agent_name: Which specialist ran
               - output: The specialist's structured result (e.g. QAAnswer)
