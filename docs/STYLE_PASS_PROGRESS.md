@@ -13,7 +13,7 @@ resumed from here if the session is interrupted.
 - [x] src/genai_template/memory/
 - [x] src/genai_template/rag/
 - [x] src/genai_template/mcp/
-- [ ] src/genai_template/agents/
+- [x] src/genai_template/agents/
 - [ ] src/genai_template/services/
 - [ ] src/genai_template/api/
 - [ ] root files (containers.py, settings.py, main.py, exceptions.py)
