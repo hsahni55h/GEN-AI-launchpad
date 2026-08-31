@@ -29,8 +29,19 @@ class DbPromptStore:
         self._session_factory = session_factory
 
     async def get(self, name: str, version: str | None = None) -> PromptTemplate | None:
-        """Look up a prompt in the database. Returns None if it isn't there —
-        that's the signal CompositePromptStore uses to fall back to YAML."""
+        """Look up a prompt in the database.
+
+        Returns None if it isn't there — that's the signal CompositePromptStore
+        uses to fall back to YAML.
+
+        Args:
+            name: Name of the prompt to look up.
+            version: Optional specific version to look up. Default: None (the
+                most recently created active version).
+
+        Returns:
+            The matching PromptTemplate, or None if no active row is found.
+        """
         async with self._session_factory() as session:
             stmt = select(PromptVersion).where(
                 PromptVersion.name == name,
@@ -56,7 +67,14 @@ class DbPromptStore:
             )
 
     async def list_versions(self, name: str) -> list[str]:
-        """List every active version of a prompt stored in the database."""
+        """List every active version of a prompt stored in the database.
+
+        Args:
+            name: Name of the prompt to look up.
+
+        Returns:
+            List of active version strings, ordered by creation time.
+        """
         async with self._session_factory() as session:
             stmt = (
                 select(PromptVersion.version)
@@ -67,7 +85,22 @@ class DbPromptStore:
             return [row[0] for row in result.all()]
 
     async def render(self, name: str, version: str | None = None, **variables: object) -> str:
-        """Look up a database-stored prompt and fill in its {{ jinja }} placeholders."""
+        """Look up a database-stored prompt and fill in its {{ jinja }} placeholders.
+
+        Args:
+            name: Name of the prompt to look up.
+            version: Optional specific version to use. Default: None (the
+                most recently created active version).
+            **variables: Values to substitute into the prompt's Jinja2
+                placeholders.
+
+        Returns:
+            The rendered prompt text.
+
+        Raises:
+            PromptNotFoundError: If no active row exists for the given name
+                (or name/version combination).
+        """
         from jinja2 import BaseLoader, Environment
 
         template = await self.get(name, version)

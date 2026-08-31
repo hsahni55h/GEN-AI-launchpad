@@ -97,7 +97,20 @@ class YamlPromptStore:
             logger.warning("watchdog not installed — hot reload disabled")
 
     async def get(self, name: str, version: str | None = None) -> PromptTemplate:
-        """Look up a prompt by name; if no version is given, return the newest one."""
+        """Look up a prompt by name; if no version is given, return the newest one.
+
+        Args:
+            name: Name of the prompt to look up.
+            version: Optional specific version to return. Default: None (the
+                newest version).
+
+        Returns:
+            The matching PromptTemplate.
+
+        Raises:
+            PromptNotFoundError: If no template exists for the given name (or
+                name/version combination).
+        """
         with self._lock:
             versions = self._templates.get(name)
         if not versions:
@@ -116,13 +129,31 @@ class YamlPromptStore:
         return versions[latest_key]
 
     async def list_versions(self, name: str) -> list[str]:
-        """List all versions available for a prompt."""
+        """List all versions available for a prompt.
+
+        Args:
+            name: Name of the prompt to look up.
+
+        Returns:
+            List of available version strings, sorted ascending.
+        """
         with self._lock:
             versions = self._templates.get(name, {})
         return sorted(versions.keys())
 
     async def render(self, name: str, version: str | None = None, **variables: object) -> str:
-        """Look up a prompt, then fill in its {{ jinja }} placeholders with the given variables."""
+        """Look up a prompt, then fill in its {{ jinja }} placeholders with the given variables.
+
+        Args:
+            name: Name of the prompt to look up.
+            version: Optional specific version to use. Default: None (the
+                newest version).
+            **variables: Values to substitute into the prompt's Jinja2
+                placeholders.
+
+        Returns:
+            The rendered prompt text.
+        """
         template = await self.get(name, version)
         jinja_template = self._jinja_env.from_string(template.template)
         return jinja_template.render(**variables)
