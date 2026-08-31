@@ -1,8 +1,9 @@
 """Conversation manager — coordinates loading, persisting, windowing, and summarising
 conversation history.
 
+─────────────────────────────────────────────────────────────────────────────
 WHAT THIS CLASS DOES
-────────────────────
+─────────────────────────────────────────────────────────────────────────────
 ConversationManager is the single entry point for all conversation state
 operations.  The services (ChatService, OrchestrateService) only talk to
 this class — they never touch the cache or repo directly.
@@ -16,8 +17,9 @@ Responsibilities:
   5. CREATE  — create new conversations with optional auto-generated titles
   6. LIST    — fetch a user's conversation list for display
 
+─────────────────────────────────────────────────────────────────────────────
 ARCHITECTURE — WHY TWO STORES?
-────────────────────────────────
+─────────────────────────────────────────────────────────────────────────────
                ┌──────────────┐         ┌──────────────┐
   requests ──▶ │ SessionCache │ ──miss──▶│ConversationRepo│
                │   (Redis)    │         │  (Postgres)  │
@@ -32,8 +34,9 @@ DB would become the bottleneck.
 Postgres is the source of truth.  If Redis restarts or a key expires, the
 full history is always recoverable from the database.
 
+─────────────────────────────────────────────────────────────────────────────
 ROLLING SUMMARISATION
-─────────────────────
+─────────────────────────────────────────────────────────────────────────────
 Without summarisation, passing a long conversation to an LLM is risky:
   - Past a certain length, the API call fails (context window exceeded).
   - Even before that limit, very long contexts are slower and more expensive.
@@ -55,8 +58,9 @@ the service layer rather than having it happen automatically on load.  This
 keeps the load path fast and predictable, and gives you full control over
 when (and with which LLM) summarisation happens.
 
+─────────────────────────────────────────────────────────────────────────────
 HOW TO TRIGGER SUMMARISATION FROM YOUR SERVICE
-───────────────────────────────────────────────
+─────────────────────────────────────────────────────────────────────────────
     from genai_template.memory.manager import Summarizer
 
     async def my_summarizer(messages: list[dict]) -> str:
@@ -96,7 +100,7 @@ from genai_template.observability.logging import get_logger
 
 logger = get_logger(__name__)
 
-# ─── Type aliases ──────────────────────────────────────────────────────────────
+# ─── Type Aliases ────────────────────────────────────────────────────────────
 
 # A summarizer is any async callable that takes a list of messages and returns
 # a string summary.  This keeps ConversationManager decoupled from any specific
@@ -122,7 +126,8 @@ class ConversationManager:
         session_cache: SessionCache,
         default_token_budget: int = 4000,
     ) -> None:
-        """
+        """Wire the manager's Postgres repo, Redis cache, and default token budget.
+
         Args:
             conversation_repo: Postgres repository for durable storage.
             session_cache: Redis cache for fast hot-path reads.
@@ -137,7 +142,7 @@ class ConversationManager:
         self._cache = session_cache
         self._default_token_budget = default_token_budget
 
-    # ─── Load ─────────────────────────────────────────────────────────────────
+    # ─── Load ────────────────────────────────────────────────────────────────
 
     async def load(
         self,
@@ -220,7 +225,7 @@ class ConversationManager:
             MessageDict(role=msg.role, content=msg.content) for msg in db_messages
         ]
 
-    # ─── Append ───────────────────────────────────────────────────────────────
+    # ─── Append ──────────────────────────────────────────────────────────────
 
     async def append(
         self,
@@ -283,7 +288,7 @@ class ConversationManager:
                 error=str(exc),
             )
 
-    # ─── Create ───────────────────────────────────────────────────────────────
+    # ─── Create ──────────────────────────────────────────────────────────────
 
     async def create_conversation(
         self,
@@ -328,7 +333,7 @@ class ConversationManager:
         )
         return conversation.id
 
-    # ─── List ─────────────────────────────────────────────────────────────────
+    # ─── List ────────────────────────────────────────────────────────────────
 
     async def get_user_conversations(
         self,
@@ -369,7 +374,7 @@ class ConversationManager:
             for conv in conversations
         ]
 
-    # ─── Summarisation ────────────────────────────────────────────────────────
+    # ─── Summarisation ───────────────────────────────────────────────────────
 
     async def summarize_if_needed(
         self,
@@ -512,7 +517,7 @@ class ConversationManager:
         return True
 
 
-# ─── Private helpers ──────────────────────────────────────────────────────────
+# ─── Private Helpers ─────────────────────────────────────────────────────────
 
 
 def _apply_window(messages: list[MessageDict], budget: int) -> list[MessageDict]:
@@ -530,6 +535,13 @@ def _auto_title(first_message: str, max_length: int = 72) -> str:
 
     For AI-generated titles, bypass this and call your LLM directly:
         title = await llm.generate_title(first_message)
+
+    Args:
+        first_message: The user's first message in the conversation.
+        max_length: Maximum title length in characters. Default: 72.
+
+    Returns:
+        The truncated title, with a trailing ellipsis if it was cut short.
     """
     stripped = first_message.strip()
     if len(stripped) <= max_length:

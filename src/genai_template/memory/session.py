@@ -1,7 +1,8 @@
 """Session model — typed representation of an active conversation session.
 
+─────────────────────────────────────────────────────────────────────────────
 WHY THIS FILE EXISTS
-────────────────────
+─────────────────────────────────────────────────────────────────────────────
 The Redis cache stores raw message dicts ({"role": ..., "content": ...}).
 This is efficient for serialisation but loses useful computed properties
 like "how many tokens is this session using?" or "is this session stale?".
@@ -11,8 +12,9 @@ so callers get a richer object when they need one.  You get a Session back
 from SessionCache.get_session().  For the plain message list (e.g., to pass
 to agent.run()), use SessionCache.get_messages() instead.
 
+─────────────────────────────────────────────────────────────────────────────
 USAGE
-─────
+─────────────────────────────────────────────────────────────────────────────
     # Get typed session with computed properties
     session = await cache.get_session(conversation_id)
     if session and session.is_over_token_budget(budget=4000):
@@ -67,7 +69,7 @@ class Session(BaseModel):
         description="Arbitrary key-value metadata for application-specific use",
     )
 
-    # ─── Computed properties ─────────────────────────────────────────────────
+    # ─── Computed Properties ─────────────────────────────────────────────────
 
     @computed_field  # type: ignore[misc]
     @property
