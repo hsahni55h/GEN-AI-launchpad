@@ -1,7 +1,8 @@
 """Redis-backed session cache for fast hot-path reads.
 
+─────────────────────────────────────────────────────────────────────────────
 WHY THIS FILE EXISTS
-────────────────────
+─────────────────────────────────────────────────────────────────────────────
 Every chat turn requires loading the conversation history so the agent has
 context about what was said before.  Loading from Postgres on every turn
 would work but is unnecessary — conversations that are actively in-flight
@@ -13,8 +14,9 @@ touches the database.  If Redis is cold (cache miss, restart, TTL expired),
 we fall back to Postgres transparently.  See ConversationManager.load() for
 the fallback logic.
 
+─────────────────────────────────────────────────────────────────────────────
 WHY WE USE REDIS LISTS
-──────────────────────
+─────────────────────────────────────────────────────────────────────────────
 The original implementation stored all messages as a single JSON blob:
 
     PREVIOUS (inefficient):
@@ -38,8 +40,9 @@ We now use a Redis List, where each message is one element:
     trim to keep the last N messages, it only removes the single oldest
     message once the list is full — effectively O(1) in steady state.
 
+─────────────────────────────────────────────────────────────────────────────
 REDIS KEY SCHEMA
-────────────────
+─────────────────────────────────────────────────────────────────────────────
     session:{conversation_uuid}  →  Redis List of JSON strings
     Each element:  '{"role": "user", "content": "..."}'
 
@@ -82,7 +85,8 @@ class SessionCache:
         ttl_seconds: int = 1800,
         max_messages: int = 50,
     ) -> None:
-        """
+        """Configure the cache's Redis client, TTL, and message-count limits.
+
         Args:
             redis_client: Async Redis client (from redis.asyncio).
             ttl_seconds: How long an idle session stays in Redis before
@@ -99,13 +103,13 @@ class SessionCache:
         self._ttl = ttl_seconds
         self._max_messages = max_messages
 
-    # ─── Key helpers ─────────────────────────────────────────────────────────
+    # ─── Key Helpers ─────────────────────────────────────────────────────────
 
     def _key(self, conversation_id: uuid.UUID) -> str:
         """Return the Redis key for a conversation's message list."""
         return f"{_KEY_PREFIX}{conversation_id}"
 
-    # ─── Read ─────────────────────────────────────────────────────────────────
+    # ─── Read ────────────────────────────────────────────────────────────────
 
     async def get_messages(
         self, conversation_id: uuid.UUID
@@ -164,7 +168,7 @@ class SessionCache:
             messages=messages,
         )
 
-    # ─── Write ────────────────────────────────────────────────────────────────
+    # ─── Write ───────────────────────────────────────────────────────────────
 
     async def append_message(
         self,
@@ -243,7 +247,7 @@ class SessionCache:
             message_count=len(trimmed),
         )
 
-    # ─── TTL management ───────────────────────────────────────────────────────
+    # ─── TTL Management ──────────────────────────────────────────────────────
 
     async def refresh_ttl(self, conversation_id: uuid.UUID) -> None:
         """Refresh the TTL on an active session without changing its content.

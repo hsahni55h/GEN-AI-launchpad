@@ -1,7 +1,8 @@
 """Conversation repository — durable storage of conversations and messages in Postgres.
 
+─────────────────────────────────────────────────────────────────────────────
 WHY THIS FILE EXISTS
-────────────────────
+─────────────────────────────────────────────────────────────────────────────
 All conversation data that needs to survive a server restart, Redis eviction,
 or deployment is stored in Postgres via this repository.  It is the single
 point of contact between the memory layer and the database.
@@ -9,8 +10,9 @@ point of contact between the memory layer and the database.
 The ConversationManager calls this repo — application code should never call
 it directly.  This keeps the data-access logic centralised and testable.
 
+─────────────────────────────────────────────────────────────────────────────
 CHANGES FROM THE ORIGINAL
-─────────────────────────
+─────────────────────────────────────────────────────────────────────────────
 1. Added get_conversations_for_user() so conversation lists can be displayed
    in a UI without loading all the messages.
 2. Added replace_messages() to support rolling summarisation — replaces the
@@ -47,7 +49,7 @@ class ConversationRepo:
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         self._session_factory = session_factory
 
-    # ─── Conversations ────────────────────────────────────────────────────────
+    # ─── Conversations ───────────────────────────────────────────────────────
 
     async def create_conversation(self, user_id: str, title: str | None = None) -> Conversation:
         """Create a new conversation record and return it.
@@ -141,7 +143,7 @@ class ConversationRepo:
             await session.commit()
             return True
 
-    # ─── Messages ─────────────────────────────────────────────────────────────
+    # ─── Messages ────────────────────────────────────────────────────────────
 
     async def get_messages(
         self,
