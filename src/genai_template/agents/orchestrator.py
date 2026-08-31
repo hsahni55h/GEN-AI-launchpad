@@ -62,9 +62,7 @@ class IntentClassification(BaseModel):
         urgency: Literal["low", "medium", "high"] = "medium"
     """
 
-    intent: str = Field(
-        description="The classified intent label, e.g. 'qa', 'billing', 'support'"
-    )
+    intent: str = Field(description="The classified intent label, e.g. 'qa', 'billing', 'support'")
     delegate_to: str = Field(
         description="Key of the specialist agent to invoke (must match a key in the registry)"
     )
@@ -111,9 +109,7 @@ class FanOutResult(BaseModel):
     Errors are captured per-agent so one failure doesn't mask other results.
     """
 
-    results: dict[str, Any] = Field(
-        description="Successful results, keyed by agent name"
-    )
+    results: dict[str, Any] = Field(description="Successful results, keyed by agent name")
     errors: dict[str, str] = Field(
         default_factory=dict,
         description="Errors keyed by agent name (only populated on partial failures)",
@@ -385,7 +381,7 @@ class AgentOrchestrator:
         results: dict[str, Any] = {}
         errors: dict[str, str] = {}
 
-        for name, raw in zip(agent_names, raw_results):
+        for name, raw in zip(agent_names, raw_results, strict=True):
             if isinstance(raw, Exception):
                 errors[name] = str(raw)
                 logger.error("Fan-out agent failed", agent=name, error=str(raw))

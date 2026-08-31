@@ -28,7 +28,7 @@ USAGE
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from pydantic import BaseModel, Field, computed_field
 
@@ -46,22 +46,18 @@ class Session(BaseModel):
     construct them directly in application code.
     """
 
-    conversation_id: uuid.UUID = Field(
-        description="Unique identifier for this conversation"
-    )
-    user_id: str = Field(
-        description="The authenticated user this session belongs to"
-    )
+    conversation_id: uuid.UUID = Field(description="Unique identifier for this conversation")
+    user_id: str = Field(description="The authenticated user this session belongs to")
     messages: list[MessageDict] = Field(
         default_factory=list,
         description="All messages in the session, in chronological order",
     )
     created_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc),
+        default_factory=lambda: datetime.now(UTC),
         description="When this session object was created (not when the conversation started)",
     )
     last_active: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc),
+        default_factory=lambda: datetime.now(UTC),
         description="When the last message was added to this session",
     )
     metadata: dict[str, object] = Field(
@@ -128,9 +124,9 @@ class Session(BaseModel):
         Useful for deciding whether to proactively evict idle sessions or
         alert on stuck conversations.
         """
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         last = self.last_active
         # Make last_active timezone-aware if it isn't (e.g., loaded from DB)
         if last.tzinfo is None:
-            last = last.replace(tzinfo=timezone.utc)
+            last = last.replace(tzinfo=UTC)
         return (now - last).total_seconds()

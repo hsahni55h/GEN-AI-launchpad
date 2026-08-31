@@ -25,7 +25,7 @@ model family.
 Instead, we use a character-based estimate:  1 token ≈ 4 characters for
 English prose.  This is a well-established rule of thumb from OpenAI's own
 documentation.  For most real-world conversations it is accurate to within
-10–15%, which is good enough for deciding when to trigger summarization.
+10-15%, which is good enough for deciding when to trigger summarization.
 
 If you need exact token counts (e.g., for billing or tight context management),
 swap in tiktoken:

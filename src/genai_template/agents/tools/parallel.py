@@ -109,9 +109,7 @@ async def run_tools_parallel(
         return []
 
     # Build a coroutine for each (fn, kwargs) pair, injecting ctx first
-    coroutines: list[Coroutine[Any, Any, Any]] = [
-        fn(ctx, **kwargs) for fn, kwargs in tool_calls
-    ]
+    coroutines: list[Coroutine[Any, Any, Any]] = [fn(ctx, **kwargs) for fn, kwargs in tool_calls]
 
     logger.debug(
         "Running tools in parallel",

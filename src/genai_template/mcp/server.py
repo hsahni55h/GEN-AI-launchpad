@@ -88,7 +88,6 @@ DESIGN NOTES
 from __future__ import annotations
 
 import argparse
-import asyncio
 from typing import Any
 
 from genai_template.observability.logging import get_logger
@@ -170,7 +169,7 @@ def _register_tools(mcp: Any, settings: Any) -> None:
             from pydantic_ai import Agent
             from pydantic_ai.models.test import TestModel  # noqa: F401 (imported for reference)
 
-            from genai_template.agents.qa_agent import QAAnswer, create_qa_agent
+            from genai_template.agents.qa_agent import QAAnswer
             from genai_template.llm.factory import build_model
 
             # Build a fresh agent for this call (stateless — no conversation history)
@@ -180,8 +179,7 @@ def _register_tools(mcp: Any, settings: Any) -> None:
                 model,
                 output_type=QAAnswer,
                 system_prompt=(
-                    "You are a helpful Q&A assistant. "
-                    "Answer questions accurately and concisely."
+                    "You are a helpful Q&A assistant. Answer questions accurately and concisely."
                 ),
                 retries=2,
             )
@@ -213,7 +211,7 @@ def _register_tools(mcp: Any, settings: Any) -> None:
         Args:
             query: The search query.  Can be a natural-language question or
                 keywords.
-            top_k: Maximum number of results to return (1–20).  Defaults to 5.
+            top_k: Maximum number of results to return (1-20).  Defaults to 5.
 
         Returns:
             Formatted search results with relevance scores, or a message

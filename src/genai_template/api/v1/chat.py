@@ -24,7 +24,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
-from genai_template.agents.orchestrator import FanOutResult, IntentClassification
+from genai_template.agents.orchestrator import IntentClassification
 from genai_template.agents.qa_agent import QAAnswer
 from genai_template.api.deps import CurrentUser, RequestId
 from genai_template.containers import ApplicationContainer
@@ -113,7 +113,7 @@ class FanOutResponse(BaseModel):
 
     conversation_id: uuid.UUID
     results: dict[str, Any]  # agent_name → structured output
-    errors: dict[str, str]   # agent_name → error message (only on partial failure)
+    errors: dict[str, str]  # agent_name → error message (only on partial failure)
 
 
 # ─── Dependency helpers ──────────────────────────────────────────────────────

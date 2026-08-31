@@ -133,8 +133,8 @@ def build_mcp_servers(
 
 def _build_one_server(
     config: MCPServerConfig,
-    MCPServerStdio: type,
-    MCPServerStreamableHTTP: type,
+    mcp_server_stdio: type,
+    mcp_server_streamable_http: type,
 ) -> MCPServer | None:
     """Build a single MCP server object from its config.
 
@@ -143,8 +143,8 @@ def _build_one_server(
 
     Args:
         config: The server configuration.
-        MCPServerStdio: The Pydantic AI stdio server class.
-        MCPServerStreamableHTTP: The Pydantic AI HTTP server class.
+        mcp_server_stdio: The Pydantic AI stdio server class.
+        mcp_server_streamable_http: The Pydantic AI HTTP server class.
 
     Returns:
         A configured MCPServer object, or None if config validation fails
@@ -158,7 +158,7 @@ def _build_one_server(
             )
             return None
 
-        return MCPServerStdio(
+        return mcp_server_stdio(
             config.command,
             args=config.args,
             env=config.env if config.env else None,
@@ -172,7 +172,7 @@ def _build_one_server(
             )
             return None
 
-        return MCPServerStreamableHTTP(config.url)
+        return mcp_server_streamable_http(config.url)
 
     else:
         # Should never happen — Pydantic validates the Literal field

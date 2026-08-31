@@ -22,6 +22,7 @@ import pytest
 from pydantic import BaseModel
 from pydantic_ai import Agent
 from pydantic_ai.models.test import TestModel
+from tests.conftest import FakeVectorStore
 
 from genai_template.agents.base import AgentDeps
 from genai_template.agents.orchestrator import (
@@ -32,8 +33,6 @@ from genai_template.agents.orchestrator import (
     create_router_agent,
 )
 from genai_template.agents.tools.parallel import run_tools_parallel
-from tests.conftest import FakeVectorStore
-
 
 # ─── Helpers / Fixtures ──────────────────────────────────────────────────────
 
@@ -96,15 +95,11 @@ class TestIntentClassification:
     def test_confidence_bounds(self) -> None:
         """Confidence must be between 0.0 and 1.0 inclusive."""
         # Lower bound
-        c = IntentClassification(
-            intent="test", delegate_to="qa", confidence=0.0, reasoning="ok"
-        )
+        c = IntentClassification(intent="test", delegate_to="qa", confidence=0.0, reasoning="ok")
         assert c.confidence == 0.0
 
         # Upper bound
-        c = IntentClassification(
-            intent="test", delegate_to="qa", confidence=1.0, reasoning="ok"
-        )
+        c = IntentClassification(intent="test", delegate_to="qa", confidence=1.0, reasoning="ok")
         assert c.confidence == 1.0
 
     def test_confidence_out_of_range(self) -> None:
@@ -113,14 +108,10 @@ class TestIntentClassification:
         from pydantic import ValidationError
 
         with pytest.raises(ValidationError):
-            IntentClassification(
-                intent="test", delegate_to="qa", confidence=1.5, reasoning="ok"
-            )
+            IntentClassification(intent="test", delegate_to="qa", confidence=1.5, reasoning="ok")
 
         with pytest.raises(ValidationError):
-            IntentClassification(
-                intent="test", delegate_to="qa", confidence=-0.1, reasoning="ok"
-            )
+            IntentClassification(intent="test", delegate_to="qa", confidence=-0.1, reasoning="ok")
 
 
 # ─── Create Router Agent Tests ───────────────────────────────────────────────
@@ -230,7 +221,7 @@ class TestAgentOrchestrator:
         # Router returns "billing" — but that's not in the registry
         fake_classification = IntentClassification(
             intent="billing question",
-            delegate_to="billing",   # ← not in registry
+            delegate_to="billing",  # ← not in registry
             confidence=0.8,
             reasoning="User asked about invoice.",
         )
@@ -262,11 +253,13 @@ class TestAgentOrchestrator:
         class FakeRouterResult:
             output = fake_classification
 
-        with patch.object(
-            orchestrator._router, "run", new=AsyncMock(return_value=FakeRouterResult())
+        with (
+            patch.object(
+                orchestrator._router, "run", new=AsyncMock(return_value=FakeRouterResult())
+            ),
+            pytest.raises(ValueError, match="Router returned unknown agent"),
         ):
-            with pytest.raises(ValueError, match="Router returned unknown agent"):
-                await orchestrator.route("Invoice query", deps)
+            await orchestrator.route("Invoice query", deps)
 
     @pytest.mark.asyncio
     async def test_fan_out_returns_all_results(self) -> None:
@@ -299,10 +292,12 @@ class TestAgentOrchestrator:
         # Make the bad agent raise on run()
         bad_agent.run = AsyncMock(side_effect=RuntimeError("Agent unavailable"))  # type: ignore[method-assign]
 
-        orchestrator = self._build_orchestrator({
-            "good": good_agent,
-            "bad": bad_agent,
-        })
+        orchestrator = self._build_orchestrator(
+            {
+                "good": good_agent,
+                "bad": bad_agent,
+            }
+        )
         deps = _make_test_deps()
 
         result = await orchestrator.fan_out(

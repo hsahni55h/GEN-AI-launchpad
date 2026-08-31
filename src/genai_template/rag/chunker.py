@@ -3,7 +3,7 @@
 ───────────────────────────────────────────────────────────────────────────────
 WHY CHUNKING MATTERS
 ───────────────────────────────────────────────────────────────────────────────
-Embedding models have a token limit (typically 512–8192 tokens).  A long
+Embedding models have a token limit (typically 512-8192 tokens).  A long
 document like a PDF or a web page must be split into smaller pieces before
 embedding.  Those pieces — "chunks" — are what gets stored in the vector store
 and retrieved when a user asks a question.
@@ -56,7 +56,7 @@ USAGE
     )
     for chunk in chunks:
         print(f"Chunk {chunk.index}: {chunk.text[:80]}...")
-        print(f"  chars {chunk.char_start}–{chunk.char_end}, ~{chunk.token_estimate} tokens")
+        print(f"  chars {chunk.char_start}-{chunk.char_end}, ~{chunk.token_estimate} tokens")
 """
 
 from __future__ import annotations
@@ -69,6 +69,7 @@ from genai_template.memory.token_utils import estimate_tokens
 from genai_template.observability.logging import get_logger
 
 logger = get_logger(__name__)
+
 
 # ─── Chunk model ─────────────────────────────────────────────────────────────
 @dataclass
@@ -346,6 +347,4 @@ def chunk_document(
     elif strategy == "paragraph":
         return chunk_paragraphs(text, max_chunk_size=chunk_size, chunk_overlap=chunk_overlap)
     else:
-        raise ValueError(
-            f"Unknown chunking strategy: {strategy!r}. Use 'fixed' or 'paragraph'."
-        )
+        raise ValueError(f"Unknown chunking strategy: {strategy!r}. Use 'fixed' or 'paragraph'.")
