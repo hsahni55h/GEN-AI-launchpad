@@ -62,8 +62,9 @@ vectorstore_retry = retry(
     before_sleep=_log_retry,
     reraise=True,
 )
+
 # Retry policy for database operations (transient connection issues only)
-# it doesn't retry on TimeoutError 
+# it doesn't retry on TimeoutError
 db_retry = retry(
     stop=stop_after_attempt(2),
     wait=wait_exponential_jitter(initial=0.5, max=5, jitter=1),

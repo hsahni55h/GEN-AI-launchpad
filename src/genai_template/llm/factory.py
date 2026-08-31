@@ -24,6 +24,17 @@ def build_model(settings: LLMSettings) -> Model[Any]:
 
     This is the single point where we decide which LLM backend to use.
     Swap providers by changing `llm.provider` in config or the LLM_PROVIDER env var.
+
+    Args:
+        settings: LLM configuration, including the selected provider and its
+            credentials/model name.
+
+    Returns:
+        A configured Pydantic AI Model instance for the selected provider.
+
+    Raises:
+        ValueError: If `settings.provider` is not one of azure_openai, openai,
+            or anthropic.
     """
     provider = settings.provider
 
