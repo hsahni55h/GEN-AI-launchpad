@@ -32,7 +32,16 @@ class CompositePromptStore:
         self._jinja_env = Environment(loader=BaseLoader(), autoescape=False)
 
     async def get(self, name: str, version: str | None = None) -> PromptTemplate:
-        """Look up a prompt — a database override always wins over the YAML version."""
+        """Look up a prompt — a database override always wins over the YAML version.
+
+        Args:
+            name: Name of the prompt to look up.
+            version: Optional specific version to look up. Default: None (the
+                newest version).
+
+        Returns:
+            The matching PromptTemplate, from the DB if present, else YAML.
+        """
         if self._db_store:
             db_result = await self._db_store.get(name, version)
             if db_result:
@@ -42,7 +51,16 @@ class CompositePromptStore:
         return await self._yaml_store.get(name, version)
 
     async def list_versions(self, name: str) -> list[str]:
-        """Merge versions from both stores (DB versions listed first)."""
+        # TODO(style-pass): docstring says DB versions are listed first, but the
+        # result below is alphabetically sorted, not ordered by source.
+        """Merge versions from both stores (DB versions listed first).
+
+        Args:
+            name: Name of the prompt to look up.
+
+        Returns:
+            Sorted list of the union of DB and YAML version strings.
+        """
         versions: set[str] = set()
         if self._db_store:
             versions.update(await self._db_store.list_versions(name))
@@ -50,7 +68,18 @@ class CompositePromptStore:
         return sorted(versions)
 
     async def render(self, name: str, version: str | None = None, **variables: object) -> str:
-        """Look up a prompt (DB-first, YAML-fallback) and fill in its {{ jinja }} placeholders."""
+        """Look up a prompt (DB-first, YAML-fallback) and fill in its {{ jinja }} placeholders.
+
+        Args:
+            name: Name of the prompt to look up.
+            version: Optional specific version to use. Default: None (the
+                newest version).
+            **variables: Values to substitute into the prompt's Jinja2
+                placeholders.
+
+        Returns:
+            The rendered prompt text.
+        """
         template = await self.get(name, version)
         jinja_template = self._jinja_env.from_string(template.template)
         return jinja_template.render(**variables)
