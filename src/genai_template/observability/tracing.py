@@ -30,7 +30,16 @@ _tracer_provider: TracerProvider | None = None
 
 
 def setup_tracing(settings: Settings) -> TracerProvider | None:
-    """Initialize OTel tracing with Phoenix OTLP exporter."""
+    """Initialize OTel tracing with Phoenix OTLP exporter.
+
+    Args:
+        settings: Application settings containing the Phoenix tracing
+            configuration (enabled flag, service name/version, endpoint).
+
+    Returns:
+        The configured TracerProvider, or None if Phoenix tracing is disabled
+        in settings.
+    """
     global _tracer_provider
 
     if not settings.phoenix.enabled:
@@ -56,6 +65,9 @@ def instrument_app(app: FastAPI) -> None:
     """Register instrumentors for automatic span capture.
 
     All LLM calls, tool executions, retrievals, and HTTP calls are traced automatically.
+
+    Args:
+        app: The FastAPI application instance to instrument.
     """
     try:
         from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
@@ -90,12 +102,26 @@ def shutdown_tracing() -> None:
 
 
 def get_tracer(name: str = "genai-template") -> trace.Tracer:
-    """Get an OTel tracer instance."""
+    """Get an OTel tracer instance.
+
+    Args:
+        name: Name to identify the tracer. Default: "genai-template".
+
+    Returns:
+        An OpenTelemetry Tracer instance.
+    """
     return trace.get_tracer(name)
 
 
 def traced(name: str) -> Callable:  # type: ignore[type-arg]
-    """Decorator to wrap a function in a custom OTel span."""
+    """Decorator to wrap a function in a custom OTel span.
+
+    Args:
+        name: Name for the span created around the decorated function.
+
+    Returns:
+        A decorator that wraps the target function in an OTel span.
+    """
 
     def decorator(func: Callable) -> Callable:  # type: ignore[type-arg]
         @wraps(func)
@@ -123,7 +149,15 @@ def traced(name: str) -> Callable:  # type: ignore[type-arg]
 def start_span(
     name: str, attributes: dict[str, Any] | None = None
 ) -> Generator[trace.Span, None, None]:
-    """Context manager for creating a custom span with optional attributes."""
+    """Context manager for creating a custom span with optional attributes.
+
+    Args:
+        name: Name for the created span.
+        attributes: Optional key/value attributes to set on the span.
+
+    Returns:
+        The created span, yielded for use within the `with` block.
+    """
     tracer = get_tracer()
     with tracer.start_as_current_span(name) as span:
         if attributes:
