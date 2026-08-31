@@ -3,9 +3,9 @@
 All external resources and services are wired here. This is intentionally explicit
 (no auto-discovery) so new engineers can see exactly how the system is assembled.
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 WHAT IS DEPENDENCY INJECTION, IN THIS FILE?
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 Normally, a class builds whatever it needs itself, e.g.:
     class ChatService:
         def __init__(self):
@@ -34,9 +34,9 @@ the route never builds one itself:
     async def chat(service: ChatService = Depends(Provide[Container.chat_service])):
         ...
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 HOW TO ADD A NEW SPECIALIST AGENT
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 Worked example: adding a "billing" agent. Two files need to be CREATED first,
 then three edits are made HERE in containers.py (search for "STEP" below).
 
@@ -80,7 +80,7 @@ That's it.  The router's system prompt is rebuilt from _AGENT_REGISTRY_DESCRIPTI
 every time create_router_agent() is called (at startup), so it learns about the
 new intent automatically. This is the single authoritative copy of this guide —
 README.md and agents/orchestrator.py only link back here, to avoid drift.
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 """
 
 from __future__ import annotations
@@ -104,7 +104,7 @@ from genai_template.services.ingestion_service import IngestionService
 from genai_template.services.orchestrate_service import OrchestrateService
 from genai_template.settings import Settings
 
-# ─────────────────────────────────────────────────────────────────────────────
+# ───────────────────────────────────────────────────────────────────────────────
 # STEP 1 — Agent registry: intent name → short capability description.
 #
 # These descriptions are injected into the router agent's system prompt so the
@@ -114,7 +114,7 @@ from genai_template.settings import Settings
 # The key you pick here (e.g. "billing") MUST reappear as the same key in the
 # _agent_registry dict in STEP 3 below — that's how a routing decision made from
 # this description gets resolved to an actual agent object at runtime.
-# ─────────────────────────────────────────────────────────────────────────────
+# ───────────────────────────────────────────────────────────────────────────────
 _AGENT_REGISTRY_DESCRIPTIONS: dict[str, str] = {
     "qa": "Answer questions and retrieve information from the knowledge base",
     # ── Add new agents below ("billing" is a worked example, see STEP 2/3) ────
@@ -239,7 +239,7 @@ class ApplicationContainer(containers.DeclarativeContainer):
         db_store=db_prompt_store,
     )
 
-    # ─── LLM Model ──────────────────────────────────────────────────────────
+    # ─── LLM Model ───────────────────────────────────────────────────────────
     llm_model = providers.Singleton(
         build_model,
         settings=settings.provided.llm,
@@ -261,7 +261,6 @@ class ApplicationContainer(containers.DeclarativeContainer):
     )
 
     # ─── Agents ──────────────────────────────────────────────────────────────
-
     # Existing specialist agents
     # mcp_servers is passed through so agents can call external MCP tools.
     # When mcp.enabled is False, mcp_servers resolves to [] — no overhead.
@@ -276,7 +275,6 @@ class ApplicationContainer(containers.DeclarativeContainer):
     # billing_agent = providers.Singleton(create_billing_agent, model=llm_model, mcp_servers=mcp_servers)
 
     # ─── Multi-agent orchestration ───────────────────────────────────────────
-
     # STEP 3 — Add the new agent to this dict, using the SAME key as STEP 1
     # (e.g. "billing": "billing" here must match "billing" in _AGENT_REGISTRY_DESCRIPTIONS).
     # The dict provider builds a regular Python dict at resolution time.
@@ -323,7 +321,6 @@ class ApplicationContainer(containers.DeclarativeContainer):
     )
 
     # ─── Services ────────────────────────────────────────────────────────────
-
     # Factory (not Singleton): each request gets its own ChatService instance,
     # cheap to build and avoids any state leaking between unrelated requests.
     # Original single-agent chat service (unchanged)

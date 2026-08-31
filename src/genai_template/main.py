@@ -48,7 +48,7 @@ def create_app() -> FastAPI:
     """Application factory — builds the fully-configured FastAPI app."""
     settings = get_settings()
 
-    # ─── Observability (configure before anything else uses logging) ──────────
+    # ─── Observability (configure before anything else uses logging) ─────────
     setup_logging(settings)
     setup_tracing(settings)
 

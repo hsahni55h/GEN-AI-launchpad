@@ -22,7 +22,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from genai_template.mcp.settings import MCPSettings
 
-# ─── Resolve project root (two levels up from this file when installed via src layout) ──
+# ─── Resolve project root (two levels up from this file when installed via src layout) 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 _CONFIG_DIR = _PROJECT_ROOT / "config"
 
@@ -51,8 +51,6 @@ def _deep_merge(base: dict, override: dict) -> dict:  # type: ignore[type-arg]
 
 
 # ─── Nested settings groups ──────────────────────────────────────────────────
-
-
 class APISettings(BaseSettings):
     """HTTP server settings."""
 
@@ -173,8 +171,6 @@ class EmbeddingSettings(BaseSettings):
 
 
 # ─── Root settings ───────────────────────────────────────────────────────────
-
-
 class Settings(BaseSettings):
     """Root application settings — aggregates all sub-settings."""
 
