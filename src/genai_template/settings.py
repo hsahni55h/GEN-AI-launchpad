@@ -22,7 +22,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from genai_template.mcp.settings import MCPSettings
 
-# ─── Resolve project root (two levels up from this file when installed via src layout) ──
+# ─── Resolve project root (two levels up from this file when installed via src layout)
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 _CONFIG_DIR = _PROJECT_ROOT / "config"
 
@@ -51,8 +51,6 @@ def _deep_merge(base: dict, override: dict) -> dict:  # type: ignore[type-arg]
 
 
 # ─── Nested settings groups ──────────────────────────────────────────────────
-
-
 class APISettings(BaseSettings):
     """HTTP server settings."""
 
@@ -133,7 +131,11 @@ class PhoenixSettings(BaseSettings):
 
 
 class PromptStoreSettings(BaseSettings):
-    """Prompt store configuration."""
+    """Prompt store configuration.
+
+    hot_reload: re-read prompt YAML files from disk automatically when they change (dev only).
+    db_enabled: also check the database for prompt overrides, which win over the YAML files.
+    """
 
     yaml_dir: str = "prompts"
     hot_reload: bool = False
@@ -147,7 +149,7 @@ class EmbeddingSettings(BaseSettings):
     The provider determines which class is used in rag/embedder.py.
 
     Providers:
-      fake        — Zero vectors, no API calls (default). Use with InMemoryVectorStore.
+      fake        — Doesn't call any real model, just returns zeros (default). Use with InMemoryVectorStore.
       openai      — OpenAI embeddings API. Requires LLM__OPENAI_API_KEY.
       azure_openai — Azure OpenAI embedding deployment. Requires LLM__AZURE_OPENAI_*
     """
@@ -169,8 +171,6 @@ class EmbeddingSettings(BaseSettings):
 
 
 # ─── Root settings ───────────────────────────────────────────────────────────
-
-
 class Settings(BaseSettings):
     """Root application settings — aggregates all sub-settings."""
 

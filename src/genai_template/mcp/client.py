@@ -5,9 +5,9 @@ MCP support.  It takes a list of MCPServerConfig objects (from settings) and
 returns ready-to-use Pydantic AI MCP server objects that you can pass directly
 to any Agent via the `mcp_servers` parameter.
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 HOW THIS FITS INTO THE AGENT LIFECYCLE
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 Pydantic AI agents discover MCP tools at the start of each run, not at
 creation time.  So the flow is:
 
@@ -21,9 +21,9 @@ creation time.  So the flow is:
         a regular tool and an MCP tool
     8.  After the run, Pydantic AI closes the MCP connections cleanly
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 HOW TO USE IN AN AGENT FACTORY
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 Agent factories (like create_qa_agent) accept an optional `mcp_servers`
 parameter.  Pass the list from the DI container:
 
@@ -44,9 +44,9 @@ parameter.  Pass the list from the DI container:
         agent = Agent(model, output_type=MyOutput, mcp_servers=mcp_servers or [])
         ...
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 REAL-WORLD EXAMPLES
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 After adding to your config (see mcp/settings.py for full config reference),
 your agent can use these tools like any other:
 
@@ -133,8 +133,8 @@ def build_mcp_servers(
 
 def _build_one_server(
     config: MCPServerConfig,
-    MCPServerStdio: type,
-    MCPServerStreamableHTTP: type,
+    mcp_server_stdio: type,
+    mcp_server_streamable_http: type,
 ) -> MCPServer | None:
     """Build a single MCP server object from its config.
 
@@ -143,8 +143,8 @@ def _build_one_server(
 
     Args:
         config: The server configuration.
-        MCPServerStdio: The Pydantic AI stdio server class.
-        MCPServerStreamableHTTP: The Pydantic AI HTTP server class.
+        mcp_server_stdio: The Pydantic AI stdio server class.
+        mcp_server_streamable_http: The Pydantic AI HTTP server class.
 
     Returns:
         A configured MCPServer object, or None if config validation fails
@@ -158,7 +158,7 @@ def _build_one_server(
             )
             return None
 
-        return MCPServerStdio(
+        return mcp_server_stdio(
             config.command,
             args=config.args,
             env=config.env if config.env else None,
@@ -172,7 +172,7 @@ def _build_one_server(
             )
             return None
 
-        return MCPServerStreamableHTTP(config.url)
+        return mcp_server_streamable_http(config.url)
 
     else:
         # Should never happen — Pydantic validates the Literal field

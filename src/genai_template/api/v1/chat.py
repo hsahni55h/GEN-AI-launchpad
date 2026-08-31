@@ -20,11 +20,11 @@ import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
-from genai_template.agents.orchestrator import FanOutResult, IntentClassification
+from genai_template.agents.orchestrator import IntentClassification
 from genai_template.agents.qa_agent import QAAnswer
 from genai_template.api.deps import CurrentUser, RequestId
 from genai_template.containers import ApplicationContainer
@@ -35,8 +35,6 @@ router = APIRouter(prefix="/chat", tags=["chat"])
 
 
 # ─── Request / Response Models ───────────────────────────────────────────────
-
-
 class ChatRequest(BaseModel):
     """Request body for all chat endpoints."""
 
@@ -115,32 +113,33 @@ class FanOutResponse(BaseModel):
 
     conversation_id: uuid.UUID
     results: dict[str, Any]  # agent_name → structured output
-    errors: dict[str, str]   # agent_name → error message (only on partial failure)
+    errors: dict[str, str]  # agent_name → error message (only on partial failure)
 
 
 # ─── Dependency helpers ──────────────────────────────────────────────────────
+def get_chat_service(request: Request) -> ChatService:
+    """Resolve ChatService from the single app-wide container (built once in main.py).
 
-
-def get_chat_service() -> ChatService:
-    """Resolve ChatService from the DI container."""
-    container = ApplicationContainer()
+    Uses request.app.state.container rather than ApplicationContainer() directly,
+    so singletons (DB engine, vector store, etc.) are actually shared across
+    requests instead of being rebuilt from scratch every time.
+    """
+    container: ApplicationContainer = request.app.state.container
     return container.chat_service()
 
 
-def get_orchestrate_service() -> OrchestrateService:
-    """Resolve OrchestrateService from the DI container.
+def get_orchestrate_service(request: Request) -> OrchestrateService:
+    """Resolve OrchestrateService from the single app-wide container.
 
     If you haven't wired orchestrate_service in containers.py yet, this will
     raise an AttributeError with a clear message.  See containers.py for the
     wiring instructions.
     """
-    container = ApplicationContainer()
+    container: ApplicationContainer = request.app.state.container
     return container.orchestrate_service()
 
 
-# ─── Single-agent endpoints (unchanged) ─────────────────────────────────────
-
-
+# ─── Single-agent endpoints (unchanged) ──────────────────────────────────────
 @router.post("", response_model=ChatResponse)
 async def chat(
     body: ChatRequest,
@@ -149,14 +148,12 @@ async def chat(
     service: ChatService = Depends(get_chat_service),
 ) -> ChatResponse:
     """Process a chat message and return a structured response (single QA agent)."""
-    answer = await service.chat(
+    conversation_id, answer = await service.chat(
         message=body.message,
         user_id=user.id,
         conversation_id=body.conversation_id,
     )
-    # Determine conversation_id (could be new if not provided)
-    conv_id = body.conversation_id or uuid.uuid4()  # will be set by service
-    return ChatResponse(conversation_id=conv_id, answer=answer)
+    return ChatResponse(conversation_id=conversation_id, answer=answer)
 
 
 @router.post("/stream")
@@ -180,8 +177,6 @@ async def chat_stream(
 
 
 # ─── Multi-agent endpoints ───────────────────────────────────────────────────
-
-
 @router.post("/orchestrate", response_model=OrchestrateResponse)
 async def chat_orchestrate(
     body: OrchestrateRequest,
@@ -213,15 +208,14 @@ async def chat_orchestrate(
           "output": { "answer": "...", "citations": [...], "confidence": 0.85 }
         }
     """
-    result = await service.chat(
+    conversation_id, result = await service.chat(
         message=body.message,
         user_id=user.id,
         conversation_id=body.conversation_id,
         fallback_agent=body.fallback_agent,
     )
-    conv_id = body.conversation_id or uuid.uuid4()
     return OrchestrateResponse(
-        conversation_id=conv_id,
+        conversation_id=conversation_id,
         routing=result.routing,
         agent_name=result.agent_name,
         output=result.output,
@@ -262,15 +256,14 @@ async def chat_fan_out(
           "errors": {}
         }
     """
-    fan_result = await service.fan_out(
+    conversation_id, fan_result = await service.fan_out(
         message=body.message,
         user_id=user.id,
         agent_names=body.agent_names,
         conversation_id=body.conversation_id,
     )
-    conv_id = body.conversation_id or uuid.uuid4()
     return FanOutResponse(
-        conversation_id=conv_id,
+        conversation_id=conversation_id,
         results=fan_result.results,
         errors=fan_result.errors,
     )

@@ -1,7 +1,10 @@
-"""YAML-based prompt store with optional filesystem hot-reload.
+"""Reads prompts straight from the YAML files in the top-level prompts/ folder.
 
-Reads prompt YAML files from prompts/**/*.yaml at startup.
-In dev mode, uses watchdog to detect changes and reload automatically.
+On startup, every *.yaml file under prompts/ gets read into memory once, so
+looking up a prompt later doesn't need to touch the disk again. If hot_reload
+is on (dev only), a background watcher notices when a file changes and
+re-reads everything automatically — so editing a prompt takes effect without
+restarting the server.
 """
 
 from __future__ import annotations
@@ -20,7 +23,7 @@ logger = get_logger(__name__)
 
 
 class YamlPromptStore:
-    """Filesystem-based prompt store backed by YAML files."""
+    """Loads every prompt YAML file into memory and serves them from there."""
 
     def __init__(self, prompts_dir: str | Path, hot_reload: bool = False) -> None:
         self._prompts_dir = Path(prompts_dir)
@@ -55,11 +58,12 @@ class YamlPromptStore:
         logger.info("Loaded prompts from YAML", count=sum(len(v) for v in templates.values()))
 
     def _parse_file(self, path: Path) -> PromptTemplate:
-        """Parse a single YAML prompt file into a PromptTemplate."""
+        """Read one YAML file and turn it into a PromptTemplate."""
         with open(path) as f:
             data: dict[str, Any] = yaml.safe_load(f) or {}
 
-        # Derive name from relative path (e.g., system/qa_agent)
+        # If the YAML file doesn't set its own "name", fall back to its file path,
+        # e.g. prompts/system/qa_agent.yaml -> "system/qa_agent"
         rel = path.relative_to(self._prompts_dir).with_suffix("")
         name = str(rel).replace("\\", "/")
 
@@ -72,7 +76,7 @@ class YamlPromptStore:
         )
 
     def _start_watcher(self) -> None:
-        """Start a filesystem watcher for hot-reloading in dev."""
+        """Watch the prompts folder for file changes and reload everything when one happens."""
         try:
             from watchdog.events import FileSystemEventHandler
             from watchdog.observers import Observer
@@ -93,7 +97,20 @@ class YamlPromptStore:
             logger.warning("watchdog not installed — hot reload disabled")
 
     async def get(self, name: str, version: str | None = None) -> PromptTemplate:
-        """Retrieve a prompt by name; returns latest version if not specified."""
+        """Look up a prompt by name; if no version is given, return the newest one.
+
+        Args:
+            name: Name of the prompt to look up.
+            version: Optional specific version to return. Default: None (the
+                newest version).
+
+        Returns:
+            The matching PromptTemplate.
+
+        Raises:
+            PromptNotFoundError: If no template exists for the given name (or
+                name/version combination).
+        """
         with self._lock:
             versions = self._templates.get(name)
         if not versions:
@@ -107,18 +124,36 @@ class YamlPromptStore:
 
                 raise PromptNotFoundError(f"Prompt {name} version {version} not found")
             return template
-        # Return the latest version (highest by sort)
+        # "Newest" = highest version string when sorted, e.g. v2 beats v1
         latest_key = sorted(versions.keys())[-1]
         return versions[latest_key]
 
     async def list_versions(self, name: str) -> list[str]:
-        """List all versions available for a prompt."""
+        """List all versions available for a prompt.
+
+        Args:
+            name: Name of the prompt to look up.
+
+        Returns:
+            List of available version strings, sorted ascending.
+        """
         with self._lock:
             versions = self._templates.get(name, {})
         return sorted(versions.keys())
 
     async def render(self, name: str, version: str | None = None, **variables: object) -> str:
-        """Render a prompt template with Jinja2 variables."""
+        """Look up a prompt, then fill in its {{ jinja }} placeholders with the given variables.
+
+        Args:
+            name: Name of the prompt to look up.
+            version: Optional specific version to use. Default: None (the
+                newest version).
+            **variables: Values to substitute into the prompt's Jinja2
+                placeholders.
+
+        Returns:
+            The rendered prompt text.
+        """
         template = await self.get(name, version)
         jinja_template = self._jinja_env.from_string(template.template)
         return jinja_template.render(**variables)

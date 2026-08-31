@@ -378,51 +378,10 @@ For local development you can use `vector_store.provider: "in_memory"` with `emb
 ### Add a New Specialist Agent
 
 Adding a new agent takes 4 steps. Everything else (routing, fan-out, API) updates automatically.
-
-**Step 1** — Add a description to `_AGENT_REGISTRY_DESCRIPTIONS` in `containers.py`:
-```python
-_AGENT_REGISTRY_DESCRIPTIONS: dict[str, str] = {
-    "qa": "Answer questions and retrieve information from the knowledge base",
-    "billing": "Handle billing, invoice, and payment-related questions",  # ← add this
-}
-```
-
-**Step 2** — Create your agent factory in `src/genai_template/agents/billing_agent.py`:
-```python
-from pydantic import BaseModel
-from pydantic_ai import Agent
-from genai_template.agents.base import AgentDeps
-
-class BillingOutput(BaseModel):
-    answer: str
-    invoice_id: str | None = None
-
-def create_billing_agent(model, mcp_servers=None):
-    agent = Agent(
-        model,
-        result_type=BillingOutput,
-        system_prompt="You are a billing assistant...",
-        mcp_servers=mcp_servers or [],
-    )
-    return agent
-```
-
-**Step 3** — Add a Singleton provider in `containers.py`:
-```python
-from genai_template.agents.billing_agent import create_billing_agent
-
-billing_agent = providers.Singleton(create_billing_agent, model=llm_model, mcp_servers=mcp_servers)
-```
-
-**Step 4** — Register in the agent registry dict in `containers.py`:
-```python
-_agent_registry = providers.Dict(
-    qa=qa_agent,
-    billing=billing_agent,   # ← add this
-)
-```
-
-That's it. The router agent learns about the new agent from the description in Step 1, and `/chat/orchestrate` will start routing billing questions to your new agent.
+The full step-by-step guide (with code samples) lives in the top-of-file docstring in
+`src/genai_template/containers.py` — that's the authoritative copy, since most of the
+steps are edits made in that file. In short: describe the agent's intent, write its
+factory function, register both under the same key, done.
 
 ### Add a System Prompt
 

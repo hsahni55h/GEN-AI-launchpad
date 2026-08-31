@@ -1,8 +1,8 @@
 """In-memory vector store — zero-dependency implementation for development and testing.
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 WHEN TO USE THIS
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 Use this store when:
   • You're running locally and don't want to spin up Azure AI Search or Qdrant
   • You're writing tests and need a real store (not the FakeVectorStore no-op)
@@ -14,9 +14,9 @@ Do NOT use this in production:
     synonyms or paraphrasing the way a real vector store will
   • Performance degrades linearly with document count (no index)
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 HOW SEARCH WORKS
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 This store uses TF-IDF-style keyword overlap scoring instead of embedding
 similarity.  It tokenises both the query and each stored document into
 lowercase words, then scores each document by how many query terms appear
@@ -31,9 +31,9 @@ This means:
 For local semantic search without a cloud service, swap this for a Qdrant
 store with a local embedding model (e.g. sentence-transformers).
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 ACTIVATE IN CONFIG
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 In config/dev.yaml:
 
     vector_store:
@@ -47,7 +47,7 @@ from __future__ import annotations
 import math
 import re
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from genai_template.observability.logging import get_logger
@@ -56,9 +56,7 @@ from genai_template.vectorstore.base import SearchResult
 logger = get_logger(__name__)
 
 
-# ─── Internal document representation ────────────────────────────────────────
-
-
+# ─── Internal Document Representation ────────────────────────────────────────
 @dataclass
 class _StoredDocument:
     """Internal document with pre-tokenised terms for fast search."""
@@ -69,9 +67,7 @@ class _StoredDocument:
     terms: list[str]  # lowercased tokens, pre-computed at upsert time
 
 
-# ─── In-memory store ─────────────────────────────────────────────────────────
-
-
+# ─── In-Memory Store ─────────────────────────────────────────────────────────
 class InMemoryVectorStore:
     """In-memory keyword store implementing the VectorStore protocol.
 
@@ -88,8 +84,7 @@ class InMemoryVectorStore:
         self._documents: dict[str, _StoredDocument] = {}
         logger.info("InMemoryVectorStore initialised (development mode — data not persisted)")
 
-    # ─── VectorStore protocol ────────────────────────────────────────────────
-
+    # ─── VectorStore Protocol ────────────────────────────────────────────────
     async def search(
         self,
         query: str,
@@ -120,7 +115,8 @@ class InMemoryVectorStore:
         candidates = list(self._documents.values())
         if filters:
             candidates = [
-                doc for doc in candidates
+                doc
+                for doc in candidates
                 if all(doc.metadata.get(k) == v for k, v in filters.items())
             ]
 
@@ -185,10 +181,7 @@ class InMemoryVectorStore:
             content = str(doc.get("content", ""))
 
             # Everything that isn't "id" or "content" goes into metadata
-            metadata = {
-                k: v for k, v in doc.items()
-                if k not in ("id", "content")
-            }
+            metadata = {k: v for k, v in doc.items() if k not in ("id", "content")}
 
             self._documents[doc_id] = _StoredDocument(
                 id=doc_id,
@@ -216,8 +209,7 @@ class InMemoryVectorStore:
                 removed += 1
         logger.debug("Deleted documents", requested=len(ids), removed=removed)
 
-    # ─── Extra helpers (not in protocol) ────────────────────────────────────
-
+    # ─── Extra Helpers (Not in Protocol) ─────────────────────────────────────
     def count(self) -> int:
         """Return the number of documents currently stored."""
         return len(self._documents)
@@ -228,9 +220,7 @@ class InMemoryVectorStore:
         logger.debug("InMemoryVectorStore cleared")
 
 
-# ─── Scoring helpers ──────────────────────────────────────────────────────────
-
-
+# ─── Scoring Helpers ─────────────────────────────────────────────────────────
 def _tokenise(text: str) -> list[str]:
     """Lowercase and split text into word tokens, removing punctuation."""
     return re.findall(r"[a-z0-9]+", text.lower())
@@ -242,6 +232,14 @@ def _compute_idf(query_terms: list[str], documents: list[_StoredDocument]) -> di
     IDF = log(total_docs / (1 + docs_containing_term))
     Terms that appear in many documents get a low IDF weight (they're not
     discriminating).  Rare terms get a high weight.
+
+    Args:
+        query_terms: Tokenised query terms to compute IDF weights for.
+        documents: The full corpus of stored documents to compute frequencies
+            against.
+
+    Returns:
+        Mapping of each query term to its IDF weight.
     """
     n = len(documents)
     idf: dict[str, float] = {}
@@ -260,6 +258,14 @@ def _tfidf_score(
 
     Returns a non-negative float.  Higher = more relevant.
     A score of 0 means no query terms were found in the document.
+
+    Args:
+        query_terms: Tokenised query terms.
+        doc_terms: Tokenised terms for the document being scored.
+        idf: Precomputed IDF weight for each query term.
+
+    Returns:
+        The relevance score for this document against the query.
     """
     if not doc_terms:
         return 0.0

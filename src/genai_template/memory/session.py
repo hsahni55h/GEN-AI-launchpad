@@ -1,7 +1,8 @@
 """Session model — typed representation of an active conversation session.
 
+───────────────────────────────────────────────────────────────────────────────
 WHY THIS FILE EXISTS
-────────────────────
+───────────────────────────────────────────────────────────────────────────────
 The Redis cache stores raw message dicts ({"role": ..., "content": ...}).
 This is efficient for serialisation but loses useful computed properties
 like "how many tokens is this session using?" or "is this session stale?".
@@ -11,8 +12,9 @@ so callers get a richer object when they need one.  You get a Session back
 from SessionCache.get_session().  For the plain message list (e.g., to pass
 to agent.run()), use SessionCache.get_messages() instead.
 
+───────────────────────────────────────────────────────────────────────────────
 USAGE
-─────
+───────────────────────────────────────────────────────────────────────────────
     # Get typed session with computed properties
     session = await cache.get_session(conversation_id)
     if session and session.is_over_token_budget(budget=4000):
@@ -26,7 +28,7 @@ USAGE
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from pydantic import BaseModel, Field, computed_field
 
@@ -44,22 +46,18 @@ class Session(BaseModel):
     construct them directly in application code.
     """
 
-    conversation_id: uuid.UUID = Field(
-        description="Unique identifier for this conversation"
-    )
-    user_id: str = Field(
-        description="The authenticated user this session belongs to"
-    )
+    conversation_id: uuid.UUID = Field(description="Unique identifier for this conversation")
+    user_id: str = Field(description="The authenticated user this session belongs to")
     messages: list[MessageDict] = Field(
         default_factory=list,
         description="All messages in the session, in chronological order",
     )
     created_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc),
+        default_factory=lambda: datetime.now(UTC),
         description="When this session object was created (not when the conversation started)",
     )
     last_active: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc),
+        default_factory=lambda: datetime.now(UTC),
         description="When the last message was added to this session",
     )
     metadata: dict[str, object] = Field(
@@ -67,8 +65,7 @@ class Session(BaseModel):
         description="Arbitrary key-value metadata for application-specific use",
     )
 
-    # ─── Computed properties ─────────────────────────────────────────────────
-
+    # ─── Computed Properties ─────────────────────────────────────────────────
     @computed_field  # type: ignore[misc]
     @property
     def total_estimated_tokens(self) -> int:
@@ -104,7 +101,6 @@ class Session(BaseModel):
         return bool(self.messages) and self.messages[0].get("role") == SUMMARY_ROLE
 
     # ─── Helpers ─────────────────────────────────────────────────────────────
-
     def is_over_token_budget(self, budget: int) -> bool:
         """Return True if this session exceeds the given token budget.
 
@@ -128,9 +124,9 @@ class Session(BaseModel):
         Useful for deciding whether to proactively evict idle sessions or
         alert on stuck conversations.
         """
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         last = self.last_active
         # Make last_active timezone-aware if it isn't (e.g., loaded from DB)
         if last.tzinfo is None:
-            last = last.replace(tzinfo=timezone.utc)
+            last = last.replace(tzinfo=UTC)
         return (now - last).total_seconds()

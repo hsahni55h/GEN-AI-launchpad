@@ -14,28 +14,15 @@ Pattern 2 — Fan-out (parallel dispatch):
     when results from multiple domains are all needed (e.g., run a safety check
     AND a quality check in parallel).
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 HOW TO ADD A NEW SPECIALIST AGENT
-─────────────────────────────────────────────────────────────────────────────
-1. Create your agent file, e.g. src/genai_template/agents/my_agent.py
-   (copy qa_agent.py as a template)
+───────────────────────────────────────────────────────────────────────────────
+See the top-of-file docstring in containers.py for the full 4-step guide — that
+file owns the authoritative copy since 3 of the 4 steps are edits made there.
 
-2. Register it in containers.py under the _AGENT_REGISTRY dict:
-
-       _AGENT_REGISTRY = {
-           "qa":        "Answer questions from the knowledge base",
-           "my_intent": "Handle requests about <your domain>",
-       }
-
-3. Add your agent singleton and wire it into orchestrate_service in
-   containers.py (see the comments there).
-
-4. That's it — the router's system prompt is rebuilt automatically from
-   the registry, so the router will learn about the new intent.
-
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 DESIGN DECISIONS
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 - The router agent has NO tools and NO AgentDeps — it only needs the user
   message and the list of intents. This keeps latency low (no DB or vector
   store calls during routing).
@@ -64,8 +51,6 @@ logger = get_logger(__name__)
 
 
 # ─── Routing Models ──────────────────────────────────────────────────────────
-
-
 class IntentClassification(BaseModel):
     """Structured output from the router agent.
 
@@ -77,9 +62,7 @@ class IntentClassification(BaseModel):
         urgency: Literal["low", "medium", "high"] = "medium"
     """
 
-    intent: str = Field(
-        description="The classified intent label, e.g. 'qa', 'billing', 'support'"
-    )
+    intent: str = Field(description="The classified intent label, e.g. 'qa', 'billing', 'support'")
     delegate_to: str = Field(
         description="Key of the specialist agent to invoke (must match a key in the registry)"
     )
@@ -126,9 +109,7 @@ class FanOutResult(BaseModel):
     Errors are captured per-agent so one failure doesn't mask other results.
     """
 
-    results: dict[str, Any] = Field(
-        description="Successful results, keyed by agent name"
-    )
+    results: dict[str, Any] = Field(description="Successful results, keyed by agent name")
     errors: dict[str, str] = Field(
         default_factory=dict,
         description="Errors keyed by agent name (only populated on partial failures)",
@@ -136,8 +117,6 @@ class FanOutResult(BaseModel):
 
 
 # ─── Router Agent Factory ────────────────────────────────────────────────────
-
-
 def create_router_agent(
     model: Model[Any],
     agent_registry: dict[str, str],
@@ -205,8 +184,6 @@ You must always return a valid classification — never refuse to route.
 
 
 # ─── Orchestrator ────────────────────────────────────────────────────────────
-
-
 class AgentOrchestrator:
     """Routes messages to specialist agents and supports parallel fan-out.
 
@@ -251,7 +228,6 @@ class AgentOrchestrator:
         self._agents = agent_registry
 
     # ─── Route ───────────────────────────────────────────────────────────────
-
     async def route(
         self,
         message: str,
@@ -335,7 +311,6 @@ class AgentOrchestrator:
         )
 
     # ─── Fan-out ─────────────────────────────────────────────────────────────
-
     async def fan_out(
         self,
         message: str,
@@ -406,7 +381,7 @@ class AgentOrchestrator:
         results: dict[str, Any] = {}
         errors: dict[str, str] = {}
 
-        for name, raw in zip(agent_names, raw_results):
+        for name, raw in zip(agent_names, raw_results, strict=True):
             if isinstance(raw, Exception):
                 errors[name] = str(raw)
                 logger.error("Fan-out agent failed", agent=name, error=str(raw))

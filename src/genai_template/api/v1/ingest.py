@@ -7,9 +7,9 @@ These endpoints give you a REST interface to the RAG ingestion pipeline:
   DELETE /ingest/{source}      — Remove all chunks for a document source
   GET    /ingest/sources        — List all ingested sources (in-memory, this session)
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 QUICK START — complete RAG workflow
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 1. Ingest a document:
     POST /api/v1/ingest
     {
@@ -24,9 +24,9 @@ QUICK START — complete RAG workflow
 3. Remove the document later:
     DELETE /api/v1/ingest/refund_policy.txt
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 CHUNKING PARAMETERS
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 The request body accepts optional chunking parameters so callers can tune
 quality for their document type:
 
@@ -41,7 +41,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from genai_template.api.deps import CurrentUser, RequestId
@@ -52,8 +52,6 @@ router = APIRouter(prefix="/ingest", tags=["ingestion"])
 
 
 # ─── Request / Response Models ───────────────────────────────────────────────
-
-
 class IngestTextRequest(BaseModel):
     """Request body for POST /ingest."""
 
@@ -105,8 +103,7 @@ class IngestFileRequest(BaseModel):
 
     file_path: str = Field(
         description=(
-            "Absolute path to the file on the server filesystem. "
-            "Supported types: .txt, .md, .rst"
+            "Absolute path to the file on the server filesystem. Supported types: .txt, .md, .rst"
         )
     )
     source: str | None = Field(
@@ -144,17 +141,13 @@ class ListSourcesResponse(BaseModel):
 
 
 # ─── Dependency helper ───────────────────────────────────────────────────────
-
-
-def get_ingestion_service() -> IngestionService:
-    """Resolve IngestionService from the DI container."""
-    container = ApplicationContainer()
+def get_ingestion_service(request: Request) -> IngestionService:
+    """Resolve IngestionService from the single app-wide container (built once in main.py)."""
+    container: ApplicationContainer = request.app.state.container
     return container.ingestion_service()
 
 
 # ─── Endpoints ───────────────────────────────────────────────────────────────
-
-
 @router.post("", response_model=IngestResponse, status_code=status.HTTP_201_CREATED)
 async def ingest_text(
     body: IngestTextRequest,
@@ -179,7 +172,9 @@ async def ingest_text(
             chunk_overlap=body.chunk_overlap,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
 
     return IngestResponse(
         source=result.source,
@@ -215,9 +210,11 @@ async def ingest_file(
             chunk_overlap=body.chunk_overlap,
         )
     except FileNotFoundError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
 
     return IngestResponse(
         source=result.source,
@@ -248,8 +245,7 @@ async def delete_document(
     if removed == 0:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Source '{source}' not found. "
-                   f"Available sources: {service.list_sources()}",
+            detail=f"Source '{source}' not found. Available sources: {service.list_sources()}",
         )
 
     return DeleteResponse(

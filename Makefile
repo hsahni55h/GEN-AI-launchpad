@@ -2,8 +2,9 @@
 
 # ─── Development ───────────────────────────────────────────────────────────────
 
-install:  ## Install all dependencies (including dev)
+install:  ## Install all dependencies (including dev) and git hooks
 	uv sync --all-extras
+	uv run pre-commit install
 
 run:  ## Run the development server with hot reload
 	uv run uvicorn genai_template.main:app --reload --host 0.0.0.0 --port 8000
