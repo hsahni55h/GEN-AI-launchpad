@@ -54,7 +54,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from genai_template.memory.session import Session
 from genai_template.memory.token_utils import MessageDict
@@ -109,9 +109,7 @@ class SessionCache:
         return f"{_KEY_PREFIX}{conversation_id}"
 
     # ─── Read ────────────────────────────────────────────────────────────────
-    async def get_messages(
-        self, conversation_id: uuid.UUID
-    ) -> list[MessageDict] | None:
+    async def get_messages(self, conversation_id: uuid.UUID) -> list[MessageDict] | None:
         """Retrieve cached messages for a conversation.
 
         Returns None (not an empty list) on a cache miss so callers can
@@ -137,9 +135,7 @@ class SessionCache:
             return None
 
         raw_messages: list[bytes] = await self._redis.lrange(key, 0, -1)
-        messages: list[MessageDict] = [
-            json.loads(raw) for raw in raw_messages
-        ]
+        messages: list[MessageDict] = [json.loads(raw) for raw in raw_messages]
 
         logger.debug(
             "Cache hit",
@@ -228,7 +224,7 @@ class SessionCache:
         key = self._key(conversation_id)
 
         # Trim to max size before writing (don't cache more than we need)
-        trimmed = messages[-self._max_messages:]
+        trimmed = messages[-self._max_messages :]
 
         # Use a pipeline for atomicity: DEL + RPUSH happens as one unit
         async with self._redis.pipeline(transaction=True) as pipe:

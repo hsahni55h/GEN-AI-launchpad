@@ -90,7 +90,6 @@ from genai_template.memory.conversation_repo import ConversationRepo
 from genai_template.memory.session_cache import SessionCache
 from genai_template.memory.token_utils import (
     MessageDict,
-    SUMMARY_ROLE,
     estimate_messages_tokens,
     make_summary_message,
     split_for_summarization,
@@ -214,12 +213,8 @@ class ConversationManager:
         Returns:
             Full message list, oldest first, up to `limit` messages.
         """
-        db_messages = await self._repo.get_messages(
-            conversation_id, limit=limit
-        )
-        return [
-            MessageDict(role=msg.role, content=msg.content) for msg in db_messages
-        ]
+        db_messages = await self._repo.get_messages(conversation_id, limit=limit)
+        return [MessageDict(role=msg.role, content=msg.content) for msg in db_messages]
 
     # ─── Append ──────────────────────────────────────────────────────────────
     async def append(
@@ -253,7 +248,7 @@ class ConversationManager:
             model: LLM model name used for this response (assistant only).
             tokens_in: Prompt token count from result.usage().request_tokens.
             tokens_out: Response token count from result.usage().response_tokens.
-            cost: Estimated cost in USD (tokens × per-token price).
+            cost: Estimated cost in USD (tokens x per-token price).
             latency_ms: End-to-end latency for the LLM call.
             prompt_version: Which prompt template version was used.
         """
@@ -352,9 +347,7 @@ class ConversationManager:
                 }
             ]
         """
-        conversations = await self._repo.get_conversations_for_user(
-            user_id=user_id, limit=limit
-        )
+        conversations = await self._repo.get_conversations_for_user(user_id=user_id, limit=limit)
         return [
             {
                 "id": conv.id,
@@ -431,9 +424,7 @@ class ConversationManager:
         if messages is None:
             # Not in cache yet — load from DB
             db_messages = await self._repo.get_messages(conversation_id)
-            messages = [
-                MessageDict(role=m.role, content=m.content) for m in db_messages
-            ]
+            messages = [MessageDict(role=m.role, content=m.content) for m in db_messages]
 
         # ── Step 2: Check if summarisation is needed ─────────────────────────
         total_tokens = estimate_messages_tokens(messages)
@@ -476,7 +467,7 @@ class ConversationManager:
 
         # ── Step 5: Build the new compressed message list ─────────────────────
         summary_message = make_summary_message(summary_text)
-        new_messages: list[MessageDict] = [summary_message] + list(to_keep)
+        new_messages: list[MessageDict] = [summary_message, *list(to_keep)]
 
         # ── Step 6: Persist the compressed history ────────────────────────────
 

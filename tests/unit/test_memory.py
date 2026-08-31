@@ -14,9 +14,9 @@ All database operations use the FakeRepo in-memory stub — no Postgres needed.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -30,7 +30,6 @@ from genai_template.memory.token_utils import (
     split_for_summarization,
     window_to_token_budget,
 )
-
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -138,7 +137,7 @@ class TestWindowToTokenBudget:
         """A leading summary message should be kept even if it pushes over budget."""
         summary = _msg(SUMMARY_ROLE, "Earlier: user asked about X, we said Y.")
         recent = _make_messages(3, content_per_msg="a" * 10)
-        messages = [summary] + recent
+        messages = [summary, *recent]
 
         # Very small budget that the summary alone might exceed
         result = window_to_token_budget(messages, max_tokens=5, preserve_summary=True)
@@ -231,7 +230,7 @@ class TestSession:
 
     def test_has_summary_true(self) -> None:
         """Verify has_summary is True when a summary message leads."""
-        messages = [make_summary_message("Earlier summary.")] + list(_make_messages(3))
+        messages = [make_summary_message("Earlier summary."), *list(_make_messages(3))]
         session = self._make_session(messages)
         assert session.has_summary is True
 
@@ -268,6 +267,7 @@ class TestSessionCacheWithFakeRedis:
 
         fake_redis = fakeredis_async.FakeRedis()
         from genai_template.memory.session_cache import SessionCache
+
         return SessionCache(fake_redis, ttl_seconds=60, max_messages=5)
 
     @pytest.mark.asyncio
@@ -351,8 +351,8 @@ class FakeRepo:
         conv.id = conv_id
         conv.user_id = user_id
         conv.title = title
-        conv.created_at = datetime.now(timezone.utc)
-        conv.updated_at = datetime.now(timezone.utc)
+        conv.created_at = datetime.now(UTC)
+        conv.updated_at = datetime.now(UTC)
         self._conversations[conv_id] = conv
         self._messages[conv_id] = []
         return conv
@@ -367,10 +367,10 @@ class FakeRepo:
             result.append(mock_msg)
         return result
 
-    async def add_message(self, conversation_id: uuid.UUID, role: str, content: str, **kwargs: Any) -> Any:  # type: ignore[override]
-        self._messages.setdefault(conversation_id, []).append(
-            {"role": role, "content": content}
-        )
+    async def add_message(
+        self, conversation_id: uuid.UUID, role: str, content: str, **kwargs: Any
+    ) -> Any:  # type: ignore[override]
+        self._messages.setdefault(conversation_id, []).append({"role": role, "content": content})
         mock = MagicMock()
         mock.role = role
         mock.content = content
@@ -382,10 +382,7 @@ class FakeRepo:
         self._messages[conversation_id] = list(new_messages)
 
     async def get_conversations_for_user(self, user_id: str, limit: int = 20) -> list[Any]:
-        return [
-            c for c in self._conversations.values()
-            if c.user_id == user_id
-        ][:limit]
+        return [c for c in self._conversations.values() if c.user_id == user_id][:limit]
 
 
 class FakeCache:
@@ -397,7 +394,9 @@ class FakeCache:
     async def get_messages(self, conversation_id: uuid.UUID) -> list[dict[str, str]] | None:
         return self._store.get(conversation_id)
 
-    async def set_messages(self, conversation_id: uuid.UUID, messages: list[dict[str, str]]) -> None:
+    async def set_messages(
+        self, conversation_id: uuid.UUID, messages: list[dict[str, str]]
+    ) -> None:
         self._store[conversation_id] = list(messages)
 
     async def append_message(self, conversation_id: uuid.UUID, message: dict[str, str]) -> None:
@@ -426,6 +425,7 @@ def fake_cache() -> FakeCache:
 def manager(fake_repo: FakeRepo, fake_cache: FakeCache):  # type: ignore[no-untyped-def]
     """Build a ConversationManager backed by test fakes."""
     from genai_template.memory.manager import ConversationManager
+
     return ConversationManager(
         conversation_repo=fake_repo,  # type: ignore[arg-type]
         session_cache=fake_cache,  # type: ignore[arg-type]
@@ -452,7 +452,9 @@ class TestConversationManagerLoad:
         assert result == cached_messages
 
     @pytest.mark.asyncio
-    async def test_load_falls_back_to_db_on_cache_miss(self, manager, fake_repo, fake_cache) -> None:  # type: ignore[no-untyped-def]
+    async def test_load_falls_back_to_db_on_cache_miss(
+        self, manager, fake_repo, fake_cache
+    ) -> None:  # type: ignore[no-untyped-def]
         """Verify load falls back to the database on cache miss."""
         conv = await fake_repo.create_conversation("user-1")
         await fake_repo.add_message(conv.id, "user", "hello from DB")
@@ -466,7 +468,7 @@ class TestConversationManagerLoad:
         """load() should trim messages that exceed the token budget."""
         conv_id = uuid.uuid4()
         # Each message is ~200 chars → ~50 tokens + overhead
-        # 20 messages × ~55 tokens ≈ 1100 tokens, over our 500-token budget
+        # 20 messages x ~55 tokens = ~1100 tokens, over our 500-token budget
         many_messages = _make_messages(20, content_per_msg="a" * 200)
         await fake_cache.set_messages(conv_id, many_messages)
 
@@ -514,6 +516,7 @@ class TestConversationManagerSummarize:
     async def test_skips_if_no_summarizer(self, manager, fake_cache) -> None:  # type: ignore[no-untyped-def]
         """Verify summarization is skipped when no summarizer is provided."""
         conv_id = uuid.uuid4()
+        many = _make_messages(20, content_per_msg="a" * 200)
         await fake_cache.set_messages(conv_id, many)
         result = await manager.summarize_if_needed(conv_id, summarizer=None, threshold_tokens=100)
         assert result is False
@@ -522,6 +525,7 @@ class TestConversationManagerSummarize:
     async def test_skips_if_under_threshold(self, manager, fake_cache) -> None:  # type: ignore[no-untyped-def]
         """Verify summarization is skipped below the token threshold."""
         conv_id = uuid.uuid4()
+        short = _make_messages(2, content_per_msg="hi")
         await fake_cache.set_messages(conv_id, short)
 
         called = False
@@ -566,6 +570,7 @@ class TestConversationManagerSummarize:
     async def test_summariser_failure_does_not_crash(self, manager, fake_cache) -> None:  # type: ignore[no-untyped-def]
         """Verify a broken summarizer returns False instead of raising."""
         conv_id = uuid.uuid4()
+        many = _make_messages(20, content_per_msg="a" * 200)
         await fake_cache.set_messages(conv_id, many)
 
         async def broken_summarizer(msgs: list[dict]) -> str:

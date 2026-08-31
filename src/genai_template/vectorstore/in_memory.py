@@ -47,7 +47,7 @@ from __future__ import annotations
 import math
 import re
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from genai_template.observability.logging import get_logger
@@ -115,7 +115,8 @@ class InMemoryVectorStore:
         candidates = list(self._documents.values())
         if filters:
             candidates = [
-                doc for doc in candidates
+                doc
+                for doc in candidates
                 if all(doc.metadata.get(k) == v for k, v in filters.items())
             ]
 
@@ -180,10 +181,7 @@ class InMemoryVectorStore:
             content = str(doc.get("content", ""))
 
             # Everything that isn't "id" or "content" goes into metadata
-            metadata = {
-                k: v for k, v in doc.items()
-                if k not in ("id", "content")
-            }
+            metadata = {k: v for k, v in doc.items() if k not in ("id", "content")}
 
             self._documents[doc_id] = _StoredDocument(
                 id=doc_id,

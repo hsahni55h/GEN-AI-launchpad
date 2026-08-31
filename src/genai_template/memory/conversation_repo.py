@@ -251,9 +251,7 @@ class ConversationRepo:
         """
         async with self._session_factory() as session:
             # Delete all existing messages for this conversation
-            await session.execute(
-                delete(Message).where(Message.conversation_id == conversation_id)
-            )
+            await session.execute(delete(Message).where(Message.conversation_id == conversation_id))
 
             # Insert the new compressed messages
             for msg_dict in new_messages:

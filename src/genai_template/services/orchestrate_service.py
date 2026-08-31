@@ -42,7 +42,11 @@ from genai_template.observability.logging import get_logger
 from genai_template.observability.tracing import start_span
 
 if TYPE_CHECKING:
-    from genai_template.agents.orchestrator import AgentOrchestrator, FanOutResult, OrchestratorResult
+    from genai_template.agents.orchestrator import (
+        AgentOrchestrator,
+        FanOutResult,
+        OrchestratorResult,
+    )
     from genai_template.memory.manager import ConversationManager
     from genai_template.prompts.composite import CompositePromptStore
     from genai_template.vectorstore.base import VectorStore
@@ -76,7 +80,6 @@ class OrchestrateService:
         self._conversation_manager = conversation_manager
         self._prompt_store = prompt_store
         self._vector_store = vector_store
-
 
     async def chat(
         self,

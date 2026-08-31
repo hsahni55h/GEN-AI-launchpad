@@ -30,4 +30,3 @@ make migrate
   Once run, other environments and teammates rely on its exact contents to
   stay in sync; editing it after the fact just means everyone's database
   state can silently drift apart. Write a new migration to fix a mistake instead.
-

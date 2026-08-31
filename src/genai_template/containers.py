@@ -152,10 +152,12 @@ def _build_vector_store(settings: object) -> object:
 
     if s.provider == "in_memory":
         from genai_template.vectorstore.in_memory import InMemoryVectorStore
+
         return InMemoryVectorStore()
 
     elif s.provider == "azure_search":
         from genai_template.vectorstore.azure_search import AzureAISearchStore
+
         return AzureAISearchStore(settings=s)
 
     elif s.provider == "qdrant":

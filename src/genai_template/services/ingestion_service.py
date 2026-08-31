@@ -156,7 +156,7 @@ class IngestionService:
             # Step 3 — Build document dicts for upsert
             extra_meta = metadata or {}
             documents = []
-            for chunk, embedding in zip(chunks, embeddings):
+            for chunk, embedding in zip(chunks, embeddings, strict=True):
                 doc = chunk.to_document(source=source, extra_metadata=extra_meta)
                 doc["embedding"] = embedding  # attach the vector
                 documents.append(doc)

@@ -48,7 +48,6 @@ need to implement the raw API call.
 
 from __future__ import annotations
 
-import asyncio
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
@@ -108,7 +107,7 @@ class EmbeddingService(ABC):
 
         # Split into batches of batch_size
         for i in range(0, len(texts), self.batch_size):
-            batch = texts[i: i + self.batch_size]
+            batch = texts[i : i + self.batch_size]
             logger.debug(
                 "Embedding batch",
                 batch_start=i,
@@ -281,8 +280,7 @@ def build_embedder(settings: EmbeddingSettings) -> EmbeddingService:
     elif provider == "openai":
         if not settings.openai_api_key:
             logger.warning(
-                "OpenAI embedding: LLM__OPENAI_API_KEY is not set. "
-                "Embeddings will fail at runtime."
+                "OpenAI embedding: LLM__OPENAI_API_KEY is not set. Embeddings will fail at runtime."
             )
         logger.info("Embedding service: OpenAI", model=settings.model)
         return OpenAIEmbeddingService(
@@ -305,6 +303,5 @@ def build_embedder(settings: EmbeddingSettings) -> EmbeddingService:
 
     else:
         raise ValueError(
-            f"Unknown embedding provider: {provider!r}. "
-            "Use 'fake', 'openai', or 'azure_openai'."
+            f"Unknown embedding provider: {provider!r}. Use 'fake', 'openai', or 'azure_openai'."
         )

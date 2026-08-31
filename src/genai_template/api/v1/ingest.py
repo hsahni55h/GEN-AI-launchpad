@@ -103,8 +103,7 @@ class IngestFileRequest(BaseModel):
 
     file_path: str = Field(
         description=(
-            "Absolute path to the file on the server filesystem. "
-            "Supported types: .txt, .md, .rst"
+            "Absolute path to the file on the server filesystem. Supported types: .txt, .md, .rst"
         )
     )
     source: str | None = Field(
@@ -173,7 +172,9 @@ async def ingest_text(
             chunk_overlap=body.chunk_overlap,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
 
     return IngestResponse(
         source=result.source,
@@ -209,9 +210,11 @@ async def ingest_file(
             chunk_overlap=body.chunk_overlap,
         )
     except FileNotFoundError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
 
     return IngestResponse(
         source=result.source,
@@ -242,8 +245,7 @@ async def delete_document(
     if removed == 0:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Source '{source}' not found. "
-                   f"Available sources: {service.list_sources()}",
+            detail=f"Source '{source}' not found. Available sources: {service.list_sources()}",
         )
 
     return DeleteResponse(

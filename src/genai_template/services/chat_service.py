@@ -228,4 +228,3 @@ class ChatService:
             role="assistant",
             content=full_response,
         )
-
