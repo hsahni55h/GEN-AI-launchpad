@@ -16,5 +16,5 @@ resumed from here if the session is interrupted.
 - [x] src/genai_template/agents/
 - [x] src/genai_template/services/
 - [x] src/genai_template/api/
-- [ ] root files (containers.py, settings.py, main.py, exceptions.py)
+- [x] root files (containers.py, settings.py, main.py, exceptions.py)
 - [ ] tests/ (optional — lowest priority, do last if at all)
