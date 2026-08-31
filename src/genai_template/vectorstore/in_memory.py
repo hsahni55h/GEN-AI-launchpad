@@ -56,7 +56,7 @@ from genai_template.vectorstore.base import SearchResult
 logger = get_logger(__name__)
 
 
-# ─── Internal document representation ────────────────────────────────────────
+# ─── Internal Document Representation ──────────────────────────────────────
 
 
 @dataclass
@@ -69,7 +69,7 @@ class _StoredDocument:
     terms: list[str]  # lowercased tokens, pre-computed at upsert time
 
 
-# ─── In-memory store ─────────────────────────────────────────────────────────
+# ─── In-Memory Store ───────────────────────────────────────────────────────
 
 
 class InMemoryVectorStore:
@@ -88,7 +88,7 @@ class InMemoryVectorStore:
         self._documents: dict[str, _StoredDocument] = {}
         logger.info("InMemoryVectorStore initialised (development mode — data not persisted)")
 
-    # ─── VectorStore protocol ────────────────────────────────────────────────
+    # ─── VectorStore Protocol ───────────────────────────────────────────────
 
     async def search(
         self,
@@ -216,7 +216,7 @@ class InMemoryVectorStore:
                 removed += 1
         logger.debug("Deleted documents", requested=len(ids), removed=removed)
 
-    # ─── Extra helpers (not in protocol) ────────────────────────────────────
+    # ─── Extra Helpers (Not in Protocol) ───────────────────────────────────
 
     def count(self) -> int:
         """Return the number of documents currently stored."""
@@ -228,7 +228,7 @@ class InMemoryVectorStore:
         logger.debug("InMemoryVectorStore cleared")
 
 
-# ─── Scoring helpers ──────────────────────────────────────────────────────────
+# ─── Scoring Helpers ────────────────────────────────────────────────────────
 
 
 def _tokenise(text: str) -> list[str]:
@@ -242,6 +242,14 @@ def _compute_idf(query_terms: list[str], documents: list[_StoredDocument]) -> di
     IDF = log(total_docs / (1 + docs_containing_term))
     Terms that appear in many documents get a low IDF weight (they're not
     discriminating).  Rare terms get a high weight.
+
+    Args:
+        query_terms: Tokenised query terms to compute IDF weights for.
+        documents: The full corpus of stored documents to compute frequencies
+            against.
+
+    Returns:
+        Mapping of each query term to its IDF weight.
     """
     n = len(documents)
     idf: dict[str, float] = {}
@@ -260,6 +268,14 @@ def _tfidf_score(
 
     Returns a non-negative float.  Higher = more relevant.
     A score of 0 means no query terms were found in the document.
+
+    Args:
+        query_terms: Tokenised query terms.
+        doc_terms: Tokenised terms for the document being scored.
+        idf: Precomputed IDF weight for each query term.
+
+    Returns:
+        The relevance score for this document against the query.
     """
     if not doc_terms:
         return 0.0
