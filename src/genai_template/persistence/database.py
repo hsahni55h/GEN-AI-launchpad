@@ -22,7 +22,15 @@ if TYPE_CHECKING:
 
 
 def create_engine(settings: DatabaseSettings) -> AsyncEngine:
-    """Create the async connection pool to Postgres, from the database.* settings."""
+    """Create the async connection pool to Postgres, from the database.* settings.
+
+    Args:
+        settings: Database configuration (URL, pool size, overflow, recycle,
+            and echo flag).
+
+    Returns:
+        A configured async SQLAlchemy engine.
+    """
     return create_async_engine(
         settings.url,
         echo=settings.echo,
@@ -34,7 +42,14 @@ def create_engine(settings: DatabaseSettings) -> AsyncEngine:
 
 
 def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
-    """Create a factory that hands out a new session, bound to the given engine, on demand."""
+    """Create a factory that hands out a new session, bound to the given engine, on demand.
+
+    Args:
+        engine: The async engine sessions from this factory will use.
+
+    Returns:
+        A session factory bound to the given engine.
+    """
     # expire_on_commit=False: normally, right after commit(), SQLAlchemy marks
     # every loaded object "stale" so touching its fields triggers a fresh query.
     # In async code that re-query can't happen safely once the session that
@@ -45,5 +60,9 @@ def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSessi
 
 
 async def dispose_engine(engine: AsyncEngine) -> None:
-    """Close every pooled connection \u2014 called once, on app shutdown."""
+    """Close every pooled connection \u2014 called once, on app shutdown.
+
+    Args:
+        engine: The engine whose pooled connections should be closed.
+    """
     await engine.dispose()

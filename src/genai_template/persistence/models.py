@@ -1,14 +1,13 @@
 """SQLAlchemy ORM models for durable persistence — the actual database schema.
 
-Three tables:
-- conversations:    one row per conversation (a chat session)
-- messages:         one row per turn (user message, assistant reply, etc.) in a conversation
-- prompt_versions:  prompt text stored in the database, so it can be overridden
-                     without editing the YAML files in prompts/ (see prompts/db_store.py)
-
-This file only defines the shape of the data. Nothing here decides *when* to
-create a conversation or *how* to load history — that logic lives one layer
-up, in memory/conversation_repo.py and memory/manager.py.
+Defines three tables: conversations (one row per conversation, i.e. a chat
+session), messages (one row per turn — user message, assistant reply, etc. —
+within a conversation), and prompt_versions (prompt text stored in the
+database, so it can be overridden without editing the YAML files in
+prompts/; see prompts/db_store.py). This file only defines the shape of the
+data — decisions about *when* to create a conversation or *how* to load
+history live one layer up, in memory/conversation_repo.py and
+memory/manager.py.
 """
 
 from __future__ import annotations
