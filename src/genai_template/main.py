@@ -27,7 +27,10 @@ from genai_template.settings import get_settings
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Manage application lifecycle — init resources on startup, teardown on shutdown."""
+    """Manage application lifecycle — init resources on startup, teardown on shutdown.
+
+    Runs exactly twice per process (once before `yield`, once after) — never per-request.
+    """
     # Resources are initialized lazily via the DI container.
     # Add explicit startup tasks here if needed (e.g., run migrations, warm caches).
     yield
@@ -45,7 +48,7 @@ def create_app() -> FastAPI:
     """Application factory — builds the fully-configured FastAPI app."""
     settings = get_settings()
 
-    # ─── Observability (configure before anything else uses logging) ──────────
+    # ─── Observability (configure before anything else uses logging) ─────────
     setup_logging(settings)
     setup_tracing(settings)
 
@@ -55,12 +58,16 @@ def create_app() -> FastAPI:
         description="Production-grade GenAI application template",
         version="0.1.0",
         lifespan=lifespan,
+        # Swagger/ReDoc are fully disabled (not just hidden) outside debug mode, so the
+        # API schema and route list are never exposed in production.
         docs_url="/docs" if settings.api.debug else None,
         redoc_url="/redoc" if settings.api.debug else None,
     )
 
     # ─── DI Container ────────────────────────────────────────────────────────
     container = ApplicationContainer()
+    # app.state is FastAPI's standard place for app-wide objects; route handlers reach
+    # the container from here via Depends() in api/deps.py.
     app.state.container = container
 
     # ─── Middleware ──────────────────────────────────────────────────────────
@@ -80,6 +87,8 @@ def create_app() -> FastAPI:
     app.include_router(api_router, prefix=settings.api.api_prefix)
 
     # ─── OpenInference instrumentation (auto-traces LLM, HTTP, etc.) ─────────
+    # Wraps every request/response so it shows up as a trace in Phoenix, with no
+    # per-route tracing code needed.
     instrument_app(app)
 
     return app

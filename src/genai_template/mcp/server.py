@@ -4,9 +4,9 @@ Running this server lets Claude Desktop, other AI apps, or any MCP-compatible
 tool use your knowledge base and chat capabilities as first-class tools —
 without calling your REST API directly.
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 QUICK START
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 1.  Install the mcp extra:
         pip install 'genai-template[mcp]'
         # or: uv add mcp
@@ -23,9 +23,9 @@ QUICK START
 4.  Or run as HTTP (for team/remote deployments):
         python -m genai_template.mcp.server --transport http --port 8001
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 CLAUDE DESKTOP INTEGRATION
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 Add this to your claude_desktop_config.json:
 
     {
@@ -45,9 +45,9 @@ Add this to your claude_desktop_config.json:
 
 After restarting Claude Desktop, you'll see the tools in the hammer menu.
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 WHAT'S EXPOSED
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 Tools (callable actions):
   • chat                   — Send a message and get a structured AI response
   • search_knowledge_base  — Query the vector store directly
@@ -55,9 +55,9 @@ Tools (callable actions):
 Resources (readable data):
   • conversation://{id}    — Read the message history of a conversation
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 HOW TO ADD MORE TOOLS
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 Use the @mcp.tool() decorator.  The function's docstring becomes the tool
 description that clients (and LLMs) see.
 
@@ -68,9 +68,9 @@ description that clients (and LLMs) see.
         result = await some_service.do_something(param)
         return str(result)
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 DESIGN NOTES
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 - The server is intentionally stateless between tool calls.  Each call to
   `chat` creates a fresh agent run (no conversation memory is maintained
   through the MCP server itself).  If you need multi-turn memory, use the
@@ -88,7 +88,6 @@ DESIGN NOTES
 from __future__ import annotations
 
 import argparse
-import asyncio
 from typing import Any
 
 from genai_template.observability.logging import get_logger
@@ -97,9 +96,7 @@ from genai_template.settings import get_settings
 logger = get_logger(__name__)
 
 
-# ─── Server setup ─────────────────────────────────────────────────────────────
-
-
+# ─── Server setup ────────────────────────────────────────────────────────────
 def _create_mcp_server() -> Any:
     """Build and return a configured FastMCP server instance.
 
@@ -172,7 +169,7 @@ def _register_tools(mcp: Any, settings: Any) -> None:
             from pydantic_ai import Agent
             from pydantic_ai.models.test import TestModel  # noqa: F401 (imported for reference)
 
-            from genai_template.agents.qa_agent import QAAnswer, create_qa_agent
+            from genai_template.agents.qa_agent import QAAnswer
             from genai_template.llm.factory import build_model
 
             # Build a fresh agent for this call (stateless — no conversation history)
@@ -182,8 +179,7 @@ def _register_tools(mcp: Any, settings: Any) -> None:
                 model,
                 output_type=QAAnswer,
                 system_prompt=(
-                    "You are a helpful Q&A assistant. "
-                    "Answer questions accurately and concisely."
+                    "You are a helpful Q&A assistant. Answer questions accurately and concisely."
                 ),
                 retries=2,
             )
@@ -215,7 +211,7 @@ def _register_tools(mcp: Any, settings: Any) -> None:
         Args:
             query: The search query.  Can be a natural-language question or
                 keywords.
-            top_k: Maximum number of results to return (1–20).  Defaults to 5.
+            top_k: Maximum number of results to return (1-20).  Defaults to 5.
 
         Returns:
             Formatted search results with relevance scores, or a message
@@ -336,9 +332,7 @@ def _register_resources(mcp: Any, settings: Any) -> None:
     #       return json.dumps(data, indent=2)
 
 
-# ─── Entry point ──────────────────────────────────────────────────────────────
-
-
+# ─── Entry point ─────────────────────────────────────────────────────────────
 def main() -> None:
     """Parse CLI arguments and run the MCP server.
 

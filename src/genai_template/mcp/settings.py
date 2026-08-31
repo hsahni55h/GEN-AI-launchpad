@@ -3,9 +3,9 @@
 These models live here (separate from the main settings.py) so the MCP
 package can be understood and modified in isolation.
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 HOW TO ADD A NEW MCP SERVER YOUR AGENTS CAN USE
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 Add an entry to mcp.client_servers in config/base.yaml (or dev.yaml for
 local-only servers).  Then set any required secrets as environment variables
 — never put secrets in YAML.
@@ -37,9 +37,9 @@ Secrets via env vars (never put them in the yaml):
           env:
             GITHUB_TOKEN: "${GITHUB_TOKEN}"   ← references an env var
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 TRANSPORT TYPES
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 - stdio: The most common. Claude Desktop uses this. The MCP server runs as a
   child process; communication is via stdin/stdout. Best for local tools
   (filesystem, CLI wrappers).
