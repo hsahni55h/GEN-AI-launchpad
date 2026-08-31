@@ -35,8 +35,6 @@ router = APIRouter(prefix="/chat", tags=["chat"])
 
 
 # ─── Request / Response Models ───────────────────────────────────────────────
-
-
 class ChatRequest(BaseModel):
     """Request body for all chat endpoints."""
 
@@ -119,8 +117,6 @@ class FanOutResponse(BaseModel):
 
 
 # ─── Dependency helpers ──────────────────────────────────────────────────────
-
-
 def get_chat_service(request: Request) -> ChatService:
     """Resolve ChatService from the single app-wide container (built once in main.py).
 
@@ -143,9 +139,7 @@ def get_orchestrate_service(request: Request) -> OrchestrateService:
     return container.orchestrate_service()
 
 
-# ─── Single-agent endpoints (unchanged) ─────────────────────────────────────
-
-
+# ─── Single-agent endpoints (unchanged) ──────────────────────────────────────
 @router.post("", response_model=ChatResponse)
 async def chat(
     body: ChatRequest,
@@ -183,8 +177,6 @@ async def chat_stream(
 
 
 # ─── Multi-agent endpoints ───────────────────────────────────────────────────
-
-
 @router.post("/orchestrate", response_model=OrchestrateResponse)
 async def chat_orchestrate(
     body: OrchestrateRequest,

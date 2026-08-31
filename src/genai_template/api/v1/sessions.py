@@ -16,8 +16,6 @@ router = APIRouter(prefix="/sessions", tags=["sessions"])
 
 
 # ─── Response Models ─────────────────────────────────────────────────────────
-
-
 class SessionResponse(BaseModel):
     """Conversation session summary."""
 
@@ -38,8 +36,6 @@ class MessageResponse(BaseModel):
 
 
 # ─── Dependency helper ───────────────────────────────────────────────────────
-
-
 def get_conversation_repo(request: Request) -> ConversationRepo:
     """Resolve ConversationRepo from the single app-wide container (built once in main.py)."""
     container: ApplicationContainer = request.app.state.container
@@ -61,8 +57,6 @@ async def _get_owned_conversation(
 
 
 # ─── Endpoints ───────────────────────────────────────────────────────────────
-
-
 @router.get("/{session_id}", response_model=SessionResponse)
 async def get_session(
     session_id: uuid.UUID,
