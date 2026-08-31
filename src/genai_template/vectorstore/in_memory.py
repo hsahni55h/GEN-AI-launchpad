@@ -1,8 +1,8 @@
 """In-memory vector store — zero-dependency implementation for development and testing.
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 WHEN TO USE THIS
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 Use this store when:
   • You're running locally and don't want to spin up Azure AI Search or Qdrant
   • You're writing tests and need a real store (not the FakeVectorStore no-op)
@@ -14,9 +14,9 @@ Do NOT use this in production:
     synonyms or paraphrasing the way a real vector store will
   • Performance degrades linearly with document count (no index)
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 HOW SEARCH WORKS
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 This store uses TF-IDF-style keyword overlap scoring instead of embedding
 similarity.  It tokenises both the query and each stored document into
 lowercase words, then scores each document by how many query terms appear
@@ -31,9 +31,9 @@ This means:
 For local semantic search without a cloud service, swap this for a Qdrant
 store with a local embedding model (e.g. sentence-transformers).
 
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 ACTIVATE IN CONFIG
-─────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────────────────────────
 In config/dev.yaml:
 
     vector_store:
@@ -56,9 +56,7 @@ from genai_template.vectorstore.base import SearchResult
 logger = get_logger(__name__)
 
 
-# ─── Internal Document Representation ──────────────────────────────────────
-
-
+# ─── Internal Document Representation ────────────────────────────────────────
 @dataclass
 class _StoredDocument:
     """Internal document with pre-tokenised terms for fast search."""
@@ -69,9 +67,7 @@ class _StoredDocument:
     terms: list[str]  # lowercased tokens, pre-computed at upsert time
 
 
-# ─── In-Memory Store ───────────────────────────────────────────────────────
-
-
+# ─── In-Memory Store ─────────────────────────────────────────────────────────
 class InMemoryVectorStore:
     """In-memory keyword store implementing the VectorStore protocol.
 
@@ -88,8 +84,7 @@ class InMemoryVectorStore:
         self._documents: dict[str, _StoredDocument] = {}
         logger.info("InMemoryVectorStore initialised (development mode — data not persisted)")
 
-    # ─── VectorStore Protocol ───────────────────────────────────────────────
-
+    # ─── VectorStore Protocol ────────────────────────────────────────────────
     async def search(
         self,
         query: str,
@@ -216,8 +211,7 @@ class InMemoryVectorStore:
                 removed += 1
         logger.debug("Deleted documents", requested=len(ids), removed=removed)
 
-    # ─── Extra Helpers (Not in Protocol) ───────────────────────────────────
-
+    # ─── Extra Helpers (Not in Protocol) ─────────────────────────────────────
     def count(self) -> int:
         """Return the number of documents currently stored."""
         return len(self._documents)
@@ -228,9 +222,7 @@ class InMemoryVectorStore:
         logger.debug("InMemoryVectorStore cleared")
 
 
-# ─── Scoring Helpers ────────────────────────────────────────────────────────
-
-
+# ─── Scoring Helpers ─────────────────────────────────────────────────────────
 def _tokenise(text: str) -> list[str]:
     """Lowercase and split text into word tokens, removing punctuation."""
     return re.findall(r"[a-z0-9]+", text.lower())
