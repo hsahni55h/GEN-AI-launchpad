@@ -36,6 +36,7 @@ from genai_template.memory.token_utils import (
 
 
 def _msg(role: str, content: str) -> dict[str, str]:
+    """Build a minimal message dict."""
     return {"role": role, "content": content}
 
 
@@ -48,22 +49,26 @@ def _make_messages(n: int, content_per_msg: str = "x" * 100) -> list[dict[str, s
     return messages
 
 
-# ─── token_utils tests ────────────────────────────────────────────────────────
+# ─── Token Utils Tests ─────────────────────────────────────────────────────────
 
 
 class TestEstimateTokens:
     def test_empty_string_returns_zero(self) -> None:
+        """Verify an empty string yields zero tokens."""
         assert estimate_tokens("") == 0
 
     def test_short_string(self) -> None:
+        """Verify a short string returns the minimum token count."""
         # "Hello" = 5 chars → 5 // 4 = 1, but clamped to min 1
         assert estimate_tokens("Hello") == 1
 
     def test_longer_string(self) -> None:
+        """Verify token count scales with string length."""
         # 400 chars → 100 tokens
         assert estimate_tokens("a" * 400) == 100
 
     def test_estimate_is_proportional(self) -> None:
+        """Verify doubling text doubles the token count."""
         # Doubling text should approximately double token count
         short = estimate_tokens("a" * 100)
         long = estimate_tokens("a" * 200)
@@ -72,6 +77,7 @@ class TestEstimateTokens:
 
 class TestEstimateMessageTokens:
     def test_includes_role_and_content(self) -> None:
+        """Verify role and content both contribute to the token count."""
         msg = _msg("user", "Hello, how are you?")
         tokens = estimate_message_tokens(msg)
         # Content "Hello, how are you?" = 19 chars → ~4 tokens
@@ -80,6 +86,7 @@ class TestEstimateMessageTokens:
         assert tokens > 0
 
     def test_empty_content(self) -> None:
+        """Verify empty content still includes role overhead."""
         msg = _msg("user", "")
         # Only role + overhead
         tokens = estimate_message_tokens(msg)
@@ -88,9 +95,11 @@ class TestEstimateMessageTokens:
 
 class TestEstimateMessagesTokens:
     def test_empty_list(self) -> None:
+        """Verify an empty list returns zero."""
         assert estimate_messages_tokens([]) == 0
 
     def test_sum_of_individual_messages(self) -> None:
+        """Verify total equals the sum of individual message tokens."""
         messages = [_msg("user", "Hello"), _msg("assistant", "Hi there")]
         total = estimate_messages_tokens(messages)
         individual_sum = sum(estimate_message_tokens(m) for m in messages)
@@ -149,6 +158,7 @@ class TestWindowToTokenBudget:
 
 class TestSplitForSummarization:
     def test_splits_correctly(self) -> None:
+        """Verify correct split into old and recent message groups."""
         messages = _make_messages(20)
         old, recent = split_for_summarization(messages, keep_last_n=10)
         assert len(old) == 10
@@ -165,6 +175,7 @@ class TestSplitForSummarization:
         assert recent == messages
 
     def test_exactly_at_threshold(self) -> None:
+        """Verify no split when message count equals keep_last_n."""
         messages = _make_messages(10)
         old, recent = split_for_summarization(messages, keep_last_n=10)
         assert old == []
@@ -173,20 +184,23 @@ class TestSplitForSummarization:
 
 class TestMakeSummaryMessage:
     def test_has_correct_role(self) -> None:
+        """Verify the summary message uses the summary role."""
         msg = make_summary_message("Earlier conversation summary.")
         assert msg["role"] == SUMMARY_ROLE
 
     def test_has_correct_content(self) -> None:
+        """Verify the summary message preserves the given text."""
         text = "User asked about pricing."
         msg = make_summary_message(text)
         assert msg["content"] == text
 
 
-# ─── session tests ────────────────────────────────────────────────────────────
+# ─── Session Tests ────────────────────────────────────────────────────────────
 
 
 class TestSession:
     def _make_session(self, messages: list[dict[str, str]]) -> Session:
+        """Build a Session with the given messages for testing."""
         return Session(
             conversation_id=uuid.uuid4(),
             user_id="test-user",
@@ -194,43 +208,51 @@ class TestSession:
         )
 
     def test_total_estimated_tokens_empty(self) -> None:
+        """Verify zero tokens for an empty session."""
         session = self._make_session([])
         assert session.total_estimated_tokens == 0
 
     def test_total_estimated_tokens_populated(self) -> None:
+        """Verify positive token count for a populated session."""
         messages = _make_messages(5, content_per_msg="a" * 100)
         session = self._make_session(messages)
         assert session.total_estimated_tokens > 0
 
     def test_message_count(self) -> None:
+        """Verify message_count reflects the number of messages."""
         messages = _make_messages(7)
         session = self._make_session(messages)
         assert session.message_count == 7
 
     def test_has_summary_false(self) -> None:
+        """Verify has_summary is False without a summary message."""
         session = self._make_session(_make_messages(3))
         assert session.has_summary is False
 
     def test_has_summary_true(self) -> None:
+        """Verify has_summary is True when a summary message leads."""
         messages = [make_summary_message("Earlier summary.")] + list(_make_messages(3))
         session = self._make_session(messages)
         assert session.has_summary is True
 
     def test_is_over_token_budget_false(self) -> None:
+        """Verify is_over_token_budget is False under budget."""
         session = self._make_session(_make_messages(1, content_per_msg="hi"))
         assert session.is_over_token_budget(10_000) is False
 
     def test_is_over_token_budget_true(self) -> None:
+        """Verify is_over_token_budget is True when over budget."""
         messages = _make_messages(50, content_per_msg="a" * 200)
         session = self._make_session(messages)
         assert session.is_over_token_budget(100) is True
 
     def test_age_seconds_is_non_negative(self) -> None:
+        """Verify age_seconds returns a non-negative value."""
         session = self._make_session([])
         assert session.age_seconds() >= 0.0
 
 
-# ─── session_cache tests ──────────────────────────────────────────────────────
+# ─── Session Cache Tests ──────────────────────────────────────────────────────
 
 
 class TestSessionCacheWithFakeRedis:
@@ -250,13 +272,14 @@ class TestSessionCacheWithFakeRedis:
 
     @pytest.mark.asyncio
     async def test_get_messages_returns_none_on_miss(self, cache) -> None:  # type: ignore[no-untyped-def]
+        """Verify cache miss returns None."""
         result = await cache.get_messages(uuid.uuid4())
         assert result is None
 
     @pytest.mark.asyncio
     async def test_append_and_get(self, cache) -> None:  # type: ignore[no-untyped-def]
+        """Verify appending and retrieving a single message."""
         conv_id = uuid.uuid4()
-        await cache.append_message(conv_id, {"role": "user", "content": "Hello"})
         messages = await cache.get_messages(conv_id)
         assert messages is not None
         assert len(messages) == 1
@@ -264,6 +287,7 @@ class TestSessionCacheWithFakeRedis:
 
     @pytest.mark.asyncio
     async def test_append_multiple_in_order(self, cache) -> None:  # type: ignore[no-untyped-def]
+        """Verify messages are returned in append order."""
         conv_id = uuid.uuid4()
         for i in range(3):
             await cache.append_message(conv_id, {"role": "user", "content": f"msg {i}"})
@@ -289,8 +313,8 @@ class TestSessionCacheWithFakeRedis:
 
     @pytest.mark.asyncio
     async def test_set_messages_replaces_existing(self, cache) -> None:  # type: ignore[no-untyped-def]
+        """Verify set_messages replaces all previous entries."""
         conv_id = uuid.uuid4()
-        # Write initial messages
         await cache.append_message(conv_id, {"role": "user", "content": "old msg"})
         # Replace with new messages
         new_msgs = [{"role": "summary", "content": "compressed history"}]
@@ -303,6 +327,7 @@ class TestSessionCacheWithFakeRedis:
 
     @pytest.mark.asyncio
     async def test_invalidate_removes_key(self, cache) -> None:  # type: ignore[no-untyped-def]
+        """Verify invalidate removes the conversation from cache."""
         conv_id = uuid.uuid4()
         await cache.append_message(conv_id, {"role": "user", "content": "hi"})
         await cache.invalidate(conv_id)
@@ -310,7 +335,7 @@ class TestSessionCacheWithFakeRedis:
         assert result is None
 
 
-# ─── manager tests ────────────────────────────────────────────────────────────
+# ─── Manager Tests ────────────────────────────────────────────────────────────
 
 
 class FakeRepo:
@@ -387,16 +412,19 @@ class FakeCache:
 
 @pytest.fixture
 def fake_repo() -> FakeRepo:
+    """Provide an in-memory conversation repository."""
     return FakeRepo()
 
 
 @pytest.fixture
 def fake_cache() -> FakeCache:
+    """Provide an in-memory session cache."""
     return FakeCache()
 
 
 @pytest.fixture
 def manager(fake_repo: FakeRepo, fake_cache: FakeCache):  # type: ignore[no-untyped-def]
+    """Build a ConversationManager backed by test fakes."""
     from genai_template.memory.manager import ConversationManager
     return ConversationManager(
         conversation_repo=fake_repo,  # type: ignore[arg-type]
@@ -408,12 +436,14 @@ def manager(fake_repo: FakeRepo, fake_cache: FakeCache):  # type: ignore[no-unty
 class TestConversationManagerLoad:
     @pytest.mark.asyncio
     async def test_load_returns_empty_for_new_conversation(self, manager, fake_repo) -> None:  # type: ignore[no-untyped-def]
+        """Verify load returns empty for a new conversation."""
         conv = await fake_repo.create_conversation("user-1")
         result = await manager.load(conv.id)
         assert result == []
 
     @pytest.mark.asyncio
     async def test_load_uses_cache_when_available(self, manager, fake_cache) -> None:  # type: ignore[no-untyped-def]
+        """Verify load serves messages from cache on hit."""
         conv_id = uuid.uuid4()
         cached_messages = [{"role": "user", "content": "cached message"}]
         await fake_cache.set_messages(conv_id, cached_messages)
@@ -423,6 +453,7 @@ class TestConversationManagerLoad:
 
     @pytest.mark.asyncio
     async def test_load_falls_back_to_db_on_cache_miss(self, manager, fake_repo, fake_cache) -> None:  # type: ignore[no-untyped-def]
+        """Verify load falls back to the database on cache miss."""
         conv = await fake_repo.create_conversation("user-1")
         await fake_repo.add_message(conv.id, "user", "hello from DB")
 
@@ -449,6 +480,7 @@ class TestConversationManagerLoad:
 class TestConversationManagerCreateConversation:
     @pytest.mark.asyncio
     async def test_creates_with_auto_title(self, manager, fake_repo) -> None:  # type: ignore[no-untyped-def]
+        """Verify auto-title is derived from the first message."""
         conv_id = await manager.create_conversation(
             user_id="user-1",
             first_message="What is the refund policy for enterprise customers?",
@@ -459,6 +491,7 @@ class TestConversationManagerCreateConversation:
 
     @pytest.mark.asyncio
     async def test_creates_with_explicit_title(self, manager, fake_repo) -> None:  # type: ignore[no-untyped-def]
+        """Verify an explicit title is stored as-is."""
         conv_id = await manager.create_conversation(
             user_id="user-1",
             title="Support ticket #1234",
@@ -468,6 +501,7 @@ class TestConversationManagerCreateConversation:
 
     @pytest.mark.asyncio
     async def test_auto_title_truncated(self, manager, fake_repo) -> None:  # type: ignore[no-untyped-def]
+        """Verify auto-title is truncated to 72 characters."""
         long_message = "x" * 200  # Way longer than 72 chars
         conv_id = await manager.create_conversation(user_id="user-1", first_message=long_message)
         conv = fake_repo._conversations[conv_id]
@@ -478,16 +512,16 @@ class TestConversationManagerCreateConversation:
 class TestConversationManagerSummarize:
     @pytest.mark.asyncio
     async def test_skips_if_no_summarizer(self, manager, fake_cache) -> None:  # type: ignore[no-untyped-def]
+        """Verify summarization is skipped when no summarizer is provided."""
         conv_id = uuid.uuid4()
-        many = _make_messages(20, content_per_msg="a" * 200)
         await fake_cache.set_messages(conv_id, many)
         result = await manager.summarize_if_needed(conv_id, summarizer=None, threshold_tokens=100)
         assert result is False
 
     @pytest.mark.asyncio
     async def test_skips_if_under_threshold(self, manager, fake_cache) -> None:  # type: ignore[no-untyped-def]
+        """Verify summarization is skipped below the token threshold."""
         conv_id = uuid.uuid4()
-        short = _make_messages(2, content_per_msg="hi")
         await fake_cache.set_messages(conv_id, short)
 
         called = False
@@ -505,8 +539,8 @@ class TestConversationManagerSummarize:
 
     @pytest.mark.asyncio
     async def test_summarises_when_over_threshold(self, manager, fake_cache) -> None:  # type: ignore[no-untyped-def]
+        """Verify summarization runs and replaces old messages with a summary."""
         conv_id = uuid.uuid4()
-        # 20 messages × 200 chars ≈ well over 100 tokens
         many = _make_messages(20, content_per_msg="a" * 200)
         await fake_cache.set_messages(conv_id, many)
 
@@ -530,8 +564,8 @@ class TestConversationManagerSummarize:
 
     @pytest.mark.asyncio
     async def test_summariser_failure_does_not_crash(self, manager, fake_cache) -> None:  # type: ignore[no-untyped-def]
+        """Verify a broken summarizer returns False instead of raising."""
         conv_id = uuid.uuid4()
-        many = _make_messages(20, content_per_msg="a" * 200)
         await fake_cache.set_messages(conv_id, many)
 
         async def broken_summarizer(msgs: list[dict]) -> str:

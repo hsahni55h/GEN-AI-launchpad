@@ -75,7 +75,7 @@ def _make_specialist_agent() -> Agent[AgentDeps, SimpleAnswer]:
     return agent
 
 
-# ─── IntentClassification tests ──────────────────────────────────────────────
+# ─── IntentClassification Tests ──────────────────────────────────────────────
 
 
 class TestIntentClassification:
@@ -123,7 +123,7 @@ class TestIntentClassification:
             )
 
 
-# ─── create_router_agent tests ───────────────────────────────────────────────
+# ─── Create Router Agent Tests ───────────────────────────────────────────────
 
 
 class TestCreateRouterAgent:
@@ -170,7 +170,7 @@ class TestCreateRouterAgent:
         assert result.output.delegate_to is not None
 
 
-# ─── AgentOrchestrator tests ─────────────────────────────────────────────────
+# ─── AgentOrchestrator Tests ─────────────────────────────────────────────────
 
 
 class TestAgentOrchestrator:
@@ -330,7 +330,7 @@ class TestAgentOrchestrator:
             )
 
 
-# ─── run_tools_parallel tests ────────────────────────────────────────────────
+# ─── Run Tools Parallel Tests ────────────────────────────────────────────────
 
 
 class TestRunToolsParallel:
