@@ -1,0 +1,177 @@
+"""Security tests for the MCP server (#35).
+
+Covers three things:
+- conversation:// only returns conversations owned by the server's user;
+- tool and resource errors never send internal details to the client;
+- the HTTP transport (which has no login yet) refuses to start outside dev/test.
+"""
+
+from __future__ import annotations
+
+import sys
+import uuid
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+
+from genai_template.mcp import server as mcp_server
+from genai_template.settings import Settings
+
+ALICE_CONVERSATION = uuid.uuid4()
+
+
+@dataclass
+class FakeMessage:
+    role: str
+    content: str
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+
+@dataclass
+class FakeConversation:
+    id: uuid.UUID
+    user_id: str
+
+
+class FakeConversationRepo:
+    """Holds one conversation that belongs to "alice"."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._conversations = {ALICE_CONVERSATION: FakeConversation(ALICE_CONVERSATION, "alice")}
+        self._messages = {ALICE_CONVERSATION: [FakeMessage("user", "alice's secret plan")]}
+
+    async def get_conversation(self, conversation_id: uuid.UUID) -> FakeConversation | None:
+        return self._conversations.get(conversation_id)
+
+    async def get_messages(self, conversation_id: uuid.UUID) -> list[FakeMessage]:
+        return self._messages.get(conversation_id, [])
+
+
+# ─── Ownership ───────────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_owner_can_read_their_conversation() -> None:
+    text = await mcp_server.read_owned_conversation(
+        FakeConversationRepo(),  # type: ignore[arg-type]
+        str(ALICE_CONVERSATION),
+        user_id="alice",
+    )
+    assert "alice's secret plan" in text
+
+
+@pytest.mark.asyncio
+async def test_other_user_cannot_read_the_conversation() -> None:
+    repo = FakeConversationRepo()
+    as_bob = await mcp_server.read_owned_conversation(
+        repo,  # type: ignore[arg-type]
+        str(ALICE_CONVERSATION),
+        user_id="bob",
+    )
+    missing_id = str(uuid.uuid4())
+    missing = await mcp_server.read_owned_conversation(
+        repo,  # type: ignore[arg-type]
+        missing_id,
+        user_id="bob",
+    )
+
+    assert "alice's secret plan" not in as_bob
+    # "Someone else's" must look exactly like "doesn't exist".
+    assert as_bob == missing.replace(missing_id, str(ALICE_CONVERSATION))
+
+
+# ─── Through the real MCP server ─────────────────────────────────────────────
+
+
+class _FakeEngine:
+    async def dispose(self) -> None:
+        return None
+
+
+def _build_server(monkeypatch: pytest.MonkeyPatch, server_user_id: str) -> Any:
+    """Build the real FastMCP server with fake storage and the given server user."""
+    from mcp.server.fastmcp import FastMCP
+
+    def fastmcp_without_version(name: str, **kwargs: Any) -> FastMCP:
+        # _create_mcp_server() passes version=, which this mcp release rejects.
+        # That is bug #6, fixed in a later phase; drop it here so we can test
+        # the security behaviour on its own.
+        kwargs.pop("version", None)
+        return FastMCP(name, **kwargs)
+
+    monkeypatch.setattr("mcp.server.fastmcp.FastMCP", fastmcp_without_version)
+    settings = Settings(ENV="test", mcp={"server_user_id": server_user_id})
+    monkeypatch.setattr(mcp_server, "get_settings", lambda: settings)
+    monkeypatch.setattr(
+        "genai_template.persistence.database.create_engine", lambda *_: _FakeEngine()
+    )
+    monkeypatch.setattr(
+        "genai_template.persistence.database.create_session_factory", lambda *_: None
+    )
+    monkeypatch.setattr(
+        "genai_template.memory.conversation_repo.ConversationRepo", FakeConversationRepo
+    )
+    return mcp_server._create_mcp_server()
+
+
+async def _read_resource_text(server: Any, uri: str) -> str:
+    contents = list(await server.read_resource(uri))
+    return "".join(str(c.content) for c in contents)
+
+
+@pytest.mark.asyncio
+async def test_resource_enforces_ownership(monkeypatch: pytest.MonkeyPatch) -> None:
+    uri = f"conversation://{ALICE_CONVERSATION}"
+
+    as_alice = await _read_resource_text(_build_server(monkeypatch, "alice"), uri)
+    as_bob = await _read_resource_text(_build_server(monkeypatch, "bob"), uri)
+
+    assert "alice's secret plan" in as_alice
+    assert "alice's secret plan" not in as_bob
+    assert "not found" in as_bob
+
+
+@pytest.mark.asyncio
+async def test_resource_error_is_generic(monkeypatch: pytest.MonkeyPatch) -> None:
+    server = _build_server(monkeypatch, "alice")
+
+    def broken_engine(*_: Any) -> Any:
+        raise RuntimeError("could not connect to db.internal:5432 as admin")
+
+    monkeypatch.setattr("genai_template.persistence.database.create_engine", broken_engine)
+    text = await _read_resource_text(server, f"conversation://{ALICE_CONVERSATION}")
+
+    assert text == mcp_server.GENERIC_ERROR_MESSAGE
+    assert "db.internal" not in text
+
+
+@pytest.mark.asyncio
+async def test_tool_error_is_generic(monkeypatch: pytest.MonkeyPatch) -> None:
+    server = _build_server(monkeypatch, "alice")
+
+    class BrokenStore:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            raise RuntimeError("search.internal api-key=abc123 refused")
+
+    monkeypatch.setattr("genai_template.vectorstore.azure_search.AzureAISearchStore", BrokenStore)
+    result = await server.call_tool("search_knowledge_base", {"query": "hello"})
+    text = str(result)
+
+    assert mcp_server.GENERIC_ERROR_MESSAGE in text
+    assert "abc123" not in text
+    assert "search.internal" not in text
+
+
+# ─── HTTP transport ──────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("env", ["prod", "staging"])
+def test_http_transport_refused_outside_dev(monkeypatch: pytest.MonkeyPatch, env: str) -> None:
+    settings = Settings(ENV=env)
+    monkeypatch.setattr(mcp_server, "get_settings", lambda: settings)
+    monkeypatch.setattr(sys, "argv", ["mcp-server", "--transport", "http"])
+
+    with pytest.raises(SystemExit, match="no authentication"):
+        mcp_server.main()
