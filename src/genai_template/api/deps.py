@@ -2,7 +2,7 @@
 
 These use FastAPI's native Depends() for per-request concerns:
 - Request ID propagation
-- Authentication (stub — wire to your IdP)
+- Authentication (see api/auth.py)
 - Current session resolution
 """
 
@@ -12,15 +12,10 @@ import uuid
 from typing import Annotated
 
 from fastapi import Depends, Header, Request
-from pydantic import BaseModel
 
+from genai_template.api.auth import User, authenticate
 
-class User(BaseModel):
-    """Authenticated user — populated from auth token."""
-
-    id: str
-    email: str = ""
-    name: str = ""
+__all__ = ["CurrentUser", "RequestId", "User", "get_current_user", "get_request_id"]
 
 
 async def get_request_id(
@@ -45,28 +40,17 @@ async def get_request_id(
 
 
 async def get_current_user(
+    request: Request,
     authorization: Annotated[str | None, Header()] = None,
 ) -> User:
-    """Authenticate the request and return the current user.
+    """Return the user making this request, or reject the request with 401.
 
-    TODO: Replace this stub with actual token validation against your IdP.
-    For Entra ID (Azure AD):
-    1. Decode the JWT from the Authorization header
-    2. Validate signature against JWKS endpoint
-    3. Check audience, issuer, expiry
-    4. Extract user claims (sub, email, name)
-
-    For now, returns a default user for development.
+    Reads the "Authorization: Bearer <key>" header and checks it against the
+    configured API keys (see api/auth.py for the rules). The settings come from
+    app.state.settings, which create_app() sets once at startup.
     """
-    if authorization and authorization.startswith("Bearer "):
-        # TODO: Validate JWT token here
-        # token = authorization.removeprefix("Bearer ")
-        # claims = await validate_token(token)
-        # return User(id=claims["sub"], email=claims.get("email", ""), name=claims.get("name", ""))
-        pass
-
-    # Development fallback — remove in production
-    return User(id="dev-user", email="dev@example.com", name="Developer")
+    settings = request.app.state.settings
+    return authenticate(authorization, settings.auth)
 
 
 # Type alias for use in route signatures
