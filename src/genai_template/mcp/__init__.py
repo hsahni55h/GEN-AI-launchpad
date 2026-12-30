@@ -7,7 +7,7 @@ DIRECTION 1 — YOUR APP AS AN MCP CLIENT (CONSUMING EXTERNAL TOOLS)
 ───────────────────────────────────────────────────────────────────────────────
 Connect your Pydantic AI agents to any MCP server in the ecosystem
 (GitHub, Slack, filesystem, databases, web search, etc.) without writing
-custom tool code.  Configure server connections in base.yaml/dev.yaml and
+custom tool code.  List server connections in MCP__CLIENT_SERVERS and
 they become available to your agents automatically.
 
     See: mcp/client.py, mcp/settings.py
@@ -34,7 +34,8 @@ Expose your chat and knowledge-base capabilities so external MCP clients
         }
 
 Quick-start — add an MCP server your agents can use:
-1. Add config to mcp.client_servers in base.yaml (or dev.yaml for local)
-2. Set any required secrets as environment variables (e.g. GITHUB_TOKEN)
+1. Set MCP__ENABLED=true and add the server to MCP__CLIENT_SERVERS in your
+   .env file (see mcp/settings.py for examples)
+2. Put any secret it needs (e.g. a GitHub token) in that entry's "env" field
 3. That's it — the QA agent (and any agent that opts in) gets the tools.
 """

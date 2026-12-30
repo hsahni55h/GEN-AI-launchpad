@@ -15,7 +15,6 @@ RUN uv sync --frozen --no-dev --no-editable
 
 # Copy application code
 COPY src/ ./src/
-COPY config/ ./config/
 COPY prompts/ ./prompts/
 
 # ─── Runtime stage: minimal image ────────────────────────────────────────────
@@ -29,7 +28,6 @@ WORKDIR /app
 # Copy virtual environment and app from builder
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /app/src /app/src
-COPY --from=builder /app/config /app/config
 COPY --from=builder /app/prompts /app/prompts
 
 # Ensure the venv is on PATH

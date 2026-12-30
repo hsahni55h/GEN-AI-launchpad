@@ -6,36 +6,25 @@ package can be understood and modified in isolation.
 ───────────────────────────────────────────────────────────────────────────────
 HOW TO ADD A NEW MCP SERVER YOUR AGENTS CAN USE
 ───────────────────────────────────────────────────────────────────────────────
-Add an entry to mcp.client_servers in config/base.yaml (or dev.yaml for
-local-only servers).  Then set any required secrets as environment variables
-— never put secrets in YAML.
+MCP settings come from environment variables (or the .env file), like every
+other setting. Turn MCP on and list the servers as JSON in MCP__CLIENT_SERVERS.
 
 Stdio example (most MCP servers run this way):
-    mcp:
-      enabled: true
-      client_servers:
-        - name: filesystem
-          transport: stdio
-          command: npx
-          args: ["-y", "@modelcontextprotocol/server-filesystem", "/data"]
+    MCP__ENABLED=true
+    MCP__CLIENT_SERVERS='[{"name": "filesystem", "transport": "stdio",
+        "command": "npx",
+        "args": ["-y", "@modelcontextprotocol/server-filesystem", "/data"]}]'
 
 HTTP example (for remotely-hosted MCP servers):
-    mcp:
-      enabled: true
-      client_servers:
-        - name: my_remote_server
-          transport: http
-          url: "http://mcp-server:8001/mcp"
+    MCP__CLIENT_SERVERS='[{"name": "my_remote_server", "transport": "http",
+        "url": "http://mcp-server:8001/mcp"}]'
 
-Secrets via env vars (never put them in the yaml):
-    mcp:
-      client_servers:
-        - name: github
-          transport: stdio
-          command: npx
-          args: ["-y", "@modelcontextprotocol/server-github"]
-          env:
-            GITHUB_TOKEN: "${GITHUB_TOKEN}"   ← references an env var
+A server that needs a secret (for example a GitHub token) gets it through the
+"env" field of its entry. Keep that line in .env or in your platform's secret
+store, never in a committed file:
+    MCP__CLIENT_SERVERS='[{"name": "github", "transport": "stdio",
+        "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"],
+        "env": {"GITHUB_TOKEN": "ghp_..."}}]'
 
 ───────────────────────────────────────────────────────────────────────────────
 TRANSPORT TYPES
@@ -53,16 +42,15 @@ from __future__ import annotations
 from typing import Literal
 
 from pydantic import BaseModel, Field
-from pydantic_settings import BaseSettings
 
 
 class MCPServerConfig(BaseModel):
     """Configuration for a single external MCP server connection.
 
     One entry per MCP server you want your agents to connect to.
-    Secrets (API keys, tokens) must come from environment variables — set them
-    in the `env` dict as references using the ${VAR_NAME} pattern, or pass
-    them through the shell environment of the process.
+    Secrets (API keys, tokens) belong in your .env file or your platform's
+    secret store, never in a committed file. Hand them to the server through
+    the `env` dict of its entry.
 
     Attributes:
         name: A short human-readable identifier for this server.
@@ -75,8 +63,8 @@ class MCPServerConfig(BaseModel):
         args: Command-line arguments for the executable (stdio only).
             Example: ["-y", "@modelcontextprotocol/server-filesystem", "/data"]
         env: Extra environment variables to pass to the subprocess (stdio only).
-            Use this to inject secrets the MCP server needs without putting
-            them in YAML.  The values are passed as-is — the shell does NOT
+            Use this to hand the MCP server the secrets it needs.
+            The values are passed as-is — the shell does NOT
             expand ${VAR} references here; expand them yourself if needed.
         url: The HTTP endpoint of a running MCP server (http only).
             Example: "http://localhost:8001/mcp"
@@ -99,7 +87,7 @@ class MCPServerConfig(BaseModel):
     env: dict[str, str] = Field(
         default_factory=dict,
         description="Extra environment variables for the server process (stdio transport only). "
-        "Use this to inject secrets without hardcoding them in YAML.",
+        "Use this to hand the server the secrets it needs.",
     )
 
     # ── HTTP-specific ────────────────────────────────────────────────────────
@@ -109,15 +97,16 @@ class MCPServerConfig(BaseModel):
     )
 
 
-class MCPSettings(BaseSettings):
+class MCPSettings(BaseModel):
     """Top-level MCP configuration.
 
-    Nested inside the root Settings class as `settings.mcp`.
+    Nested inside the root Settings class as `settings.mcp`; variables
+    start with MCP__ (for example MCP__ENABLED=true).
 
     Attributes:
         enabled: Master switch.  Set to false to disable all MCP integration
-            without removing the server configs from YAML.  Useful for
-            environments where MCP servers aren't available (CI, staging).
+            without removing the server list.  Useful for
+            environments where MCP servers aren't available (such as CI).
         client_servers: List of external MCP server connections your agents
             will have access to.  Each entry is an MCPServerConfig.
         server_name: The name this app advertises when running as an MCP

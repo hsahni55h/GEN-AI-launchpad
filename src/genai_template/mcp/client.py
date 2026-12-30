@@ -85,7 +85,7 @@ def build_mcp_servers(
 
     When `enabled` is False or `configs` is empty, returns an empty list
     immediately — no packages are imported and no processes are spawned.
-    This means MCP can be toggled off in staging/CI without code changes.
+    This means MCP can be toggled off in CI (MCP__ENABLED=false) without code changes.
 
     Args:
         configs: List of server configurations from MCPSettings.client_servers.

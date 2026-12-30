@@ -32,12 +32,11 @@ For local semantic search without a cloud service, swap this for a Qdrant
 store with a local embedding model (e.g. sentence-transformers).
 
 ───────────────────────────────────────────────────────────────────────────────
-ACTIVATE IN CONFIG
+HOW TO TURN IT ON
 ───────────────────────────────────────────────────────────────────────────────
-In config/dev.yaml:
+Set this in your .env file (or as an environment variable):
 
-    vector_store:
-      provider: "in_memory"
+    VECTOR_STORE__PROVIDER=in_memory
 
 In containers.py, the factory already handles "in_memory" via build_vector_store().
 """

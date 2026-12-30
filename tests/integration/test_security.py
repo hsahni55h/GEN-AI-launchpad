@@ -1,7 +1,7 @@
 """Security tests for the REST API: authentication and the ingest endpoints.
 
 Each test builds the app with its own Settings, so it doesn't depend on which
-config/*.yaml file or environment variables happen to be present.
+environment variables happen to be present.
 """
 
 from __future__ import annotations
@@ -105,9 +105,8 @@ async def test_dev_mode_allows_requests_without_a_key() -> None:
     assert response.status_code == 200
 
 
-@pytest.mark.parametrize("env", ["prod", "staging"])
-def test_dev_mode_refuses_to_start_outside_dev_and_test(env: str) -> None:
-    settings = make_settings(ENV=env, auth={"mode": "dev"})
+def test_dev_mode_refuses_to_start_outside_dev_and_test() -> None:
+    settings = make_settings(ENV="prod", auth={"mode": "dev"})
     with pytest.raises(RuntimeError, match="Dev mode turns off authentication"):
         check_auth_settings(settings)
     with pytest.raises(RuntimeError):

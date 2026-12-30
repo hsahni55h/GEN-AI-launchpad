@@ -167,9 +167,8 @@ async def test_tool_error_is_generic(monkeypatch: pytest.MonkeyPatch) -> None:
 # ─── HTTP transport ──────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("env", ["prod", "staging"])
-def test_http_transport_refused_outside_dev(monkeypatch: pytest.MonkeyPatch, env: str) -> None:
-    settings = Settings(ENV=env)
+def test_http_transport_refused_outside_dev(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = Settings(ENV="prod")
     monkeypatch.setattr(mcp_server, "get_settings", lambda: settings)
     monkeypatch.setattr(sys, "argv", ["mcp-server", "--transport", "http"])
 
