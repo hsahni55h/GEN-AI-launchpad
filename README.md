@@ -149,18 +149,12 @@ genai-starter-kit/
 │   ├── system/qa_agent.yaml      # System prompt for the QA agent
 │   └── user/qa_user_template.yaml# User message template
 │
-├── config/
-│   ├── base.yaml                 # Default config for all environments
-│   ├── dev.yaml                  # Dev overrides (hot-reload, in-memory stores)
-│   ├── staging.yaml              # Staging overrides
-│   └── prod.yaml                 # Production overrides
-│
 ├── tests/
 │   ├── conftest.py               # Shared test fixtures
 │   ├── unit/                     # Fast tests — no network, no Docker
 │   └── integration/              # Full HTTP cycle with TestClient
 │
-├── .env.example                  # Copy to .env and fill in secrets
+├── .env.example                  # Every setting, explained. Copy to .env
 ├── docker-compose.yml            # Postgres + Redis + Phoenix
 ├── Dockerfile                    # Production container
 ├── Makefile                      # Common dev commands
@@ -212,7 +206,9 @@ uv sync --all-extras
 cp .env.example .env
 ```
 
-Open `.env` and fill in your credentials. At minimum you need one of:
+`.env.example` lists every setting with a short explanation. The copy is already
+set up for your laptop (`ENV=dev`, no API key needed to call the API). Open `.env`
+and fill in your credentials. At minimum you need one of:
 - `AZURE_OPENAI_ENDPOINT` + `AZURE_OPENAI_API_KEY` + `AZURE_OPENAI_DEPLOYMENT`
 - `OPENAI_API_KEY`
 - `ANTHROPIC_API_KEY`
@@ -317,29 +313,32 @@ curl -X POST http://localhost:8000/api/v1/chat \
 
 ## Configuration
 
-Configuration is layered: `base.yaml` → `{env}.yaml` → environment variables → `.env` (dev only).
+All settings come from environment variables. Every setting has a default in
+`src/genai_template/settings.py`, and one rule decides who wins:
 
-**Environment variables always win.** Secrets (API keys, passwords) must come from environment variables only — never from YAML files.
+**environment variable > `.env` file (in the project root) > default in code.**
+
+Names are `SECTION__SETTING` in capitals, e.g. `LLM__PROVIDER` or `API__PORT`.
+Well-known short names such as `OPENAI_API_KEY`, `DATABASE_URL` and `REDIS_URL`
+also work. See `.env.example` for the full list. `ENV` is `dev` or `prod`
+(`test` is used by the automated tests).
 
 ### Switch the LLM Provider
 
-In `config/dev.yaml` or via env vars:
+In `.env` or as environment variables:
 
-```yaml
+```bash
 # Azure OpenAI (default)
-llm:
-  provider: "azure_openai"
-  model_name: "gpt-4o"
+LLM__PROVIDER=azure_openai
+LLM__MODEL_NAME=gpt-4o
 
 # OpenAI direct
-llm:
-  provider: "openai"
-  model_name: "gpt-4o-mini"
+LLM__PROVIDER=openai
+LLM__MODEL_NAME=gpt-4o-mini
 
 # Anthropic Claude
-llm:
-  provider: "anthropic"
-  model_name: "claude-sonnet-4-20250514"
+LLM__PROVIDER=anthropic
+LLM__MODEL_NAME=claude-sonnet-4-20250514
 ```
 
 Required environment variables per provider:
@@ -352,23 +351,21 @@ Required environment variables per provider:
 
 ### Switch the Vector Store
 
-```yaml
-vector_store:
-  provider: "in_memory"    # dev — keyword search, no external service needed
-  # provider: "azure_search"  # production — requires Azure credentials
+```bash
+VECTOR_STORE__PROVIDER=in_memory      # dev — keyword search, no external service needed
+# VECTOR_STORE__PROVIDER=azure_search  # production — requires Azure credentials
 ```
 
 ### Switch the Embedding Provider
 
-```yaml
-embedding:
-  provider: "fake"          # dev — zero vectors, no API calls
-  # provider: "openai"      # requires OPENAI_API_KEY
-  # provider: "azure_openai"# requires Azure OpenAI credentials
-  model: "text-embedding-3-small"
+```bash
+EMBEDDING__PROVIDER=fake              # dev — zero vectors, no API calls
+# EMBEDDING__PROVIDER=openai          # uses OPENAI_API_KEY
+# EMBEDDING__PROVIDER=azure_openai    # uses the Azure OpenAI credentials
+EMBEDDING__MODEL=text-embedding-3-small
 ```
 
-For local development you can use `vector_store.provider: "in_memory"` with `embedding.provider: "fake"` — the in-memory store uses keyword scoring so embeddings aren't needed.
+For local development you can use `VECTOR_STORE__PROVIDER=in_memory` with `EMBEDDING__PROVIDER=fake` — the in-memory store uses keyword scoring so embeddings aren't needed.
 
 ---
 
@@ -446,7 +443,7 @@ elif s.provider == "qdrant":
     return QdrantStore(settings=s)
 ```
 
-3. Set `vector_store.provider: "qdrant"` in your config.
+3. Set `VECTOR_STORE__PROVIDER=qdrant` in your `.env`.
 
 ---
 
@@ -541,23 +538,17 @@ User message
 
 ### Use External MCP Servers (Agent Gets New Tools)
 
-Enable in `config/dev.yaml`:
+Enable in `.env` (the server list is JSON):
 
-```yaml
-mcp:
-  enabled: true
-  client_servers:
-    - name: filesystem
-      transport: stdio
-      command: npx
-      args: ["-y", "@modelcontextprotocol/server-filesystem", "/path/to/your/data"]
-
-    - name: github
-      transport: stdio
-      command: npx
-      args: ["-y", "@modelcontextprotocol/server-github"]
-      env:
-        GITHUB_TOKEN: "${GITHUB_TOKEN}"
+```bash
+MCP__ENABLED=true
+MCP__CLIENT_SERVERS='[
+  {"name": "filesystem", "transport": "stdio", "command": "npx",
+   "args": ["-y", "@modelcontextprotocol/server-filesystem", "/path/to/your/data"]},
+  {"name": "github", "transport": "stdio", "command": "npx",
+   "args": ["-y", "@modelcontextprotocol/server-github"],
+   "env": {"GITHUB_TOKEN": "your-github-token"}}
+]'
 ```
 
 Once enabled, agents automatically get the MCP server's tools — no code changes needed.
@@ -598,16 +589,14 @@ The MCP server exposes a `chat` tool and a `search_knowledge_base` tool, plus a 
 
 Every chat session is automatically persisted. The memory layer has two levels:
 
-- **Redis** — stores the last N messages in memory for fast access (configurable via `redis.max_cached_messages`). Sessions expire after `redis.session_ttl_seconds` (default: 30 minutes).
+- **Redis** — stores the last N messages in memory for fast access (configurable via `REDIS__MAX_CACHED_MESSAGES`). Sessions expire after `REDIS__SESSION_TTL_SECONDS` (default: 30 minutes).
 - **PostgreSQL** — stores the full conversation history durably. Survives restarts.
 
 When a new message comes in, the ConversationManager loads recent messages from Redis (fast), and falls back to Postgres if the session isn't cached.
 
-```yaml
-# config/base.yaml
-redis:
-  session_ttl_seconds: 1800   # 30 minutes
-  max_cached_messages: 50     # messages kept in Redis per session
+```bash
+REDIS__SESSION_TTL_SECONDS=1800   # 30 minutes
+REDIS__MAX_CACHED_MESSAGES=50     # messages kept in Redis per session
 ```
 
 ---
@@ -697,7 +686,7 @@ make help          # Show all commands
 
 | Variable | Description |
 |---|---|
-| `ENV` | Environment name: `dev`, `staging`, or `prod` |
+| `ENV` | Environment name: `dev` or `prod` (default `prod`) |
 | `DATABASE_URL` | PostgreSQL connection string |
 | `REDIS_URL` | Redis connection string |
 | `AZURE_OPENAI_ENDPOINT` | Azure OpenAI resource URL (if using Azure) |
@@ -738,7 +727,7 @@ gunicorn genai_template.main:app \
   --bind 0.0.0.0:8000
 ```
 
-Tune `database.pool_size` and Redis pool size in `config/prod.yaml` to match your worker count.
+Tune `DATABASE__POOL_SIZE` and `DATABASE__MAX_OVERFLOW` to match your worker count (see the production section of `.env.example`).
 
 ---
 
