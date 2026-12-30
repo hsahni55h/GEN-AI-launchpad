@@ -17,7 +17,7 @@ To create a new agent, copy this file and:
 ───────────────────────────────────────────────────────────────────────────────
 MCP TOOLS
 ───────────────────────────────────────────────────────────────────────────────
-When mcp.enabled is True and mcp.client_servers has entries in config,
+When MCP__ENABLED is true and MCP__CLIENT_SERVERS lists some servers,
 this agent automatically gains access to those external MCP tools alongside
 its built-in search_knowledge_base tool.  The LLM decides which tools to use
 based on the user's message — it cannot tell the difference between a built-in

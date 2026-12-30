@@ -23,7 +23,7 @@ def build_model(settings: LLMSettings) -> Model[Any]:
     """Construct a Pydantic AI Model instance based on the configured provider.
 
     This is the single point where we decide which LLM backend to use.
-    Swap providers by changing `llm.provider` in config or the LLM_PROVIDER env var.
+    Swap providers by changing the LLM__PROVIDER setting.
 
     Args:
         settings: LLM configuration, including the selected provider and its

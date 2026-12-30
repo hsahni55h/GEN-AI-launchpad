@@ -22,17 +22,17 @@ PROVIDERS
 ───────────────────────────────────────────────────────────────────────────────
 CONFIGURATION
 ───────────────────────────────────────────────────────────────────────────────
-In config/base.yaml:
-    embedding:
-      provider: "fake"            # fake | openai | azure_openai
-      model: "text-embedding-3-small"
-      dimensions: 1536
-      batch_size: 100             # chunks per API call (cost efficiency)
+Set with environment variables or the .env file:
+    EMBEDDING__PROVIDER=fake        # fake | openai | azure_openai
+    EMBEDDING__MODEL=text-embedding-3-small
+    EMBEDDING__DIMENSIONS=1536
+    EMBEDDING__BATCH_SIZE=100       # chunks per API call (cost efficiency)
 
-Secrets come from environment variables — never from YAML:
-    LLM__OPENAI_API_KEY=sk-...
-    LLM__AZURE_OPENAI_ENDPOINT=https://...
-    LLM__AZURE_OPENAI_API_KEY=...
+The API key and endpoint are shared with the LLM settings, so these are enough:
+    OPENAI_API_KEY=sk-...           (or LLM__OPENAI_API_KEY)
+    AZURE_OPENAI_ENDPOINT=https://...
+    AZURE_OPENAI_API_KEY=...
+Set EMBEDDING__OPENAI_API_KEY etc. only if embeddings need different keys.
 
 ───────────────────────────────────────────────────────────────────────────────
 ADDING A NEW PROVIDER
@@ -152,11 +152,10 @@ class FakeEmbeddingService(EmbeddingService):
 class OpenAIEmbeddingService(EmbeddingService):
     """Calls the OpenAI Embeddings API (text-embedding-3-small by default).
 
-    Supports any OpenAI embedding model.  The model is set in config:
-        embedding:
-          provider: openai
-          model: "text-embedding-3-small"   # or text-embedding-3-large
-          dimensions: 1536
+    Supports any OpenAI embedding model.  The model is set with:
+        EMBEDDING__PROVIDER=openai
+        EMBEDDING__MODEL=text-embedding-3-small   # or text-embedding-3-large
+        EMBEDDING__DIMENSIONS=1536
 
     Credentials are loaded from the LLM settings (same API key):
         LLM__OPENAI_API_KEY=sk-...
@@ -203,11 +202,10 @@ class AzureOpenAIEmbeddingService(EmbeddingService):
         LLM__AZURE_OPENAI_ENDPOINT=https://your-resource.openai.azure.com/
         LLM__AZURE_OPENAI_API_KEY=...
 
-    Deployment name set in config:
-        embedding:
-          provider: azure_openai
-          azure_deployment: "text-embedding-3-small"
-          dimensions: 1536
+    Deployment name set with:
+        EMBEDDING__PROVIDER=azure_openai
+        EMBEDDING__AZURE_DEPLOYMENT=text-embedding-3-small
+        EMBEDDING__DIMENSIONS=1536
     """
 
     def __init__(
@@ -254,7 +252,7 @@ def build_embedder(settings: EmbeddingSettings) -> EmbeddingService:
     """Build the appropriate EmbeddingService from configuration.
 
     This is the single wiring point — called once at startup by the DI
-    container.  Swap providers by changing embedding.provider in config.
+    container.  Swap providers by changing the EMBEDDING__PROVIDER setting.
 
     Args:
         settings: EmbeddingSettings from the root Settings object.
