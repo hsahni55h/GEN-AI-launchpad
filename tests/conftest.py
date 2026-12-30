@@ -10,6 +10,7 @@ The key testing strategy:
 
 from __future__ import annotations
 
+import os
 import uuid
 from collections.abc import AsyncIterator
 
@@ -22,6 +23,10 @@ from genai_template.vectorstore.base import SearchResult
 # Tests must not depend on a developer's own .env file, so switch it off for the
 # whole test run. Tests that check .env loading pass their own file instead.
 Settings.model_config["env_file"] = None
+
+# Some test files import main.py, which builds the app straight away. Switch
+# tracing off so tests never try to send traces to a Phoenix server.
+os.environ.setdefault("PHOENIX__ENABLED", "false")
 
 # ─── In-Memory Vector Store Fake ─────────────────────────────────────────────
 
@@ -76,18 +81,23 @@ def fake_vector_store() -> FakeVectorStore:
 async def async_client() -> AsyncIterator[AsyncClient]:
     """Create an async test client for the FastAPI app.
 
-    Overrides the DI container to use test doubles for all external services.
+    The app gets its own test settings: dev mode, a local SQLite database
+    and tracing switched off.
     """
-    import os
-
-    # Force test settings
-    os.environ["ENV"] = "dev"
-    os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///test.db"
-    os.environ["PHOENIX__ENABLED"] = "false"
-
     from genai_template.main import create_app
+    from genai_template.settings import Settings
 
-    app = create_app()
+    # Build test settings directly and hand them to the app. get_settings()
+    # is cached (and may already have been built when main.py was imported),
+    # so changing os.environ here would have no effect.
+    test_settings = Settings.model_validate(
+        {
+            "ENV": "dev",
+            "database": {"url": "sqlite+aiosqlite:///test.db"},
+            "phoenix": {"enabled": False},
+        }
+    )
+    app = create_app(test_settings)
 
     transport = ASGITransport(app=app)  # type: ignore[arg-type]
     async with AsyncClient(transport=transport, base_url="http://test") as client:
