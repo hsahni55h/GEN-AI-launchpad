@@ -14,10 +14,10 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from jinja2 import BaseLoader, Environment
 
 from genai_template.observability.logging import get_logger
 from genai_template.prompts.models import PromptMetadata, PromptTemplate
+from genai_template.prompts.rendering import render_prompt
 
 logger = get_logger(__name__)
 
@@ -28,7 +28,6 @@ class YamlPromptStore:
     def __init__(self, prompts_dir: str | Path, hot_reload: bool = False) -> None:
         self._prompts_dir = Path(prompts_dir)
         self._templates: dict[str, dict[str, PromptTemplate]] = {}  # name -> {version -> template}
-        self._jinja_env = Environment(loader=BaseLoader(), autoescape=False)
         self._lock = threading.Lock()
 
         self._load_all()
@@ -153,7 +152,9 @@ class YamlPromptStore:
 
         Returns:
             The rendered prompt text.
+
+        Rendering runs in a sandbox (see prompts/rendering.py), so a template
+        cannot run code on the server, and a missing variable is an error.
         """
         template = await self.get(name, version)
-        jinja_template = self._jinja_env.from_string(template.template)
-        return jinja_template.render(**variables)
+        return render_prompt(template.template, **variables)
