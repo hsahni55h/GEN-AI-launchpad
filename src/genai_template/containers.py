@@ -23,10 +23,9 @@ these arguments" — and those arguments are themselves other providers defined 
 in this file. This is why the file reads top-to-bottom as a dependency chain: raw
 infrastructure (DB, Redis) first, then things built from it (agents, services) later.
 
-Usage in FastAPI:
+Usage in FastAPI (see main.py):
     container = ApplicationContainer()
-    container.config.from_pydantic(settings)
-    container.wire(modules=[...])
+    container.settings.override(providers.Object(settings))  # the app's one Settings object
 
 Then in route handlers, FastAPI asks the container for a ready-to-use object —
 the route never builds one itself:
@@ -47,7 +46,7 @@ CREATE FILE 1 — src/genai_template/agents/billing_agent.py
       - any domain-specific tools registered via agent.tool(...)
     Note: the LLM provider/model/temperature/API key are NOT set in this file —
     they come from the single shared `llm_model` provider below (built from the
-    one `llm` section in config/base.yaml). Every agent uses the same model
+    one `llm` section of the settings, i.e. the LLM__* variables). Every agent uses the same model
     unless you deliberately build a second `llm_model`-like provider for it.
 
 CREATE FILE 2 — prompts/system/billing_agent.yaml
@@ -102,7 +101,7 @@ from genai_template.rag.embedder import build_embedder
 from genai_template.services.chat_service import ChatService
 from genai_template.services.ingestion_service import IngestionService
 from genai_template.services.orchestrate_service import OrchestrateService
-from genai_template.settings import Settings
+from genai_template.settings import get_settings
 
 # ───────────────────────────────────────────────────────────────────────────────
 # STEP 1 — Agent registry: intent name → short capability description.
@@ -136,7 +135,7 @@ def _build_redis_client(url: str) -> object:
 def _build_vector_store(settings: object) -> object:
     """Build the vector store from configuration.
 
-    Supports three providers controlled by vector_store.provider in config:
+    Supports three providers, chosen by the VECTOR_STORE__PROVIDER setting:
       in_memory    — keyword-based, no external dependencies (dev/test default)
       azure_search — Azure AI Search (production, requires Azure credentials)
       qdrant       — Qdrant vector database (self-hosted alternative)
@@ -144,7 +143,7 @@ def _build_vector_store(settings: object) -> object:
     To add a new vector store:
     1. Implement the VectorStore protocol in vectorstore/<your_store>.py
     2. Add a branch here for your provider name
-    3. Set vector_store.provider in config
+    3. Set VECTOR_STORE__PROVIDER to your provider name
     """
     from genai_template.settings import VectorStoreSettings
 
@@ -179,11 +178,11 @@ def _build_vector_store(settings: object) -> object:
 class ApplicationContainer(containers.DeclarativeContainer):
     """Root DI container — wires all application components together."""
 
-    # Configuration populated from Settings at startup
-    config = providers.Configuration()
-
-    # ─── Settings (full pydantic model for nested access) ────────────────────
-    settings = providers.Singleton(Settings)
+    # ─── Settings ────────────────────────────────────────────────────────────
+    # The same shared object that get_settings() returns, so the container and
+    # the rest of the app can never disagree about a setting. main.py also
+    # overrides this with the exact Settings object the app was built with.
+    settings = providers.Singleton(get_settings)
 
     # ─── Database ────────────────────────────────────────────────────────────
     db_engine = providers.Singleton(
@@ -203,7 +202,7 @@ class ApplicationContainer(containers.DeclarativeContainer):
     )
 
     # ─── Vector Store ────────────────────────────────────────────────────────
-    # Provider is selected by vector_store.provider in config:
+    # Provider is selected by the VECTOR_STORE__PROVIDER setting:
     #   "in_memory"    — dev/test, keyword search, no external service needed
     #   "azure_search" — production, requires Azure credentials
     #   "qdrant"       — self-hosted alternative (not yet implemented)
@@ -214,7 +213,7 @@ class ApplicationContainer(containers.DeclarativeContainer):
 
     # ─── Embedding Service ───────────────────────────────────────────────────
     # Converts text chunks to vectors for the ingestion pipeline.
-    # Provider set by embedding.provider in config:
+    # Provider set by the EMBEDDING__PROVIDER setting:
     #   "fake"        — zero vectors, dev mode (works with in_memory store)
     #   "openai"      — OpenAI embeddings API
     #   "azure_openai" — Azure OpenAI embedding deployment

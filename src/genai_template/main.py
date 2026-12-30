@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+from dependency_injector import providers
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -50,8 +51,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     """Application factory — builds the fully-configured FastAPI app.
 
     Args:
-        settings: Settings to use. Leave it out to load them from config/ and
-            the environment as usual; tests pass their own to try different setups.
+        settings: Settings to use. Leave it out to use the app's shared
+            settings from get_settings() (environment variables and .env);
+            tests pass their own to try different setups.
 
     Raises:
         RuntimeError: If the auth setup is unsafe (dev mode outside dev/test).
@@ -80,6 +82,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # ─── DI Container ────────────────────────────────────────────────────────
     container = ApplicationContainer()
+    # Hand the container this exact Settings object, so everything in the app
+    # (routes, services, the database, the LLM) reads one and the same settings.
+    container.settings.override(providers.Object(settings))
     # app.state is FastAPI's standard place for app-wide objects; route handlers reach
     # the container from here via Depends() in api/deps.py.
     app.state.container = container
