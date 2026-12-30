@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from genai_template.mcp.settings import MCPSettings
@@ -170,6 +170,32 @@ class EmbeddingSettings(BaseSettings):
     azure_openai_api_version: str = "2024-12-01-preview"
 
 
+# Environments where unsafe local-only shortcuts (auth "dev" mode, the MCP HTTP
+# transport, which has no login) are allowed. Anywhere else the app refuses them.
+DEV_MODE_ALLOWED_ENVS = frozenset({"dev", "test"})
+
+
+class AuthSettings(BaseSettings):
+    """Who is allowed to call the API.
+
+    mode:
+      api_key — the safe default. Every request must send a known key in the
+                header "Authorization: Bearer <key>", or it gets a 401.
+      dev     — no key needed; every request runs as one fixed "dev-user".
+                Only for your own machine. The app logs a loud warning and
+                refuses to start in this mode unless ENV is "dev" or "test".
+
+    api_keys: maps a user ID to that user's secret key, for example
+              {"alice": "some-long-random-string"}. The key tells the API who is
+              calling, so users only see their own conversations. Keys are
+              secrets: set them with the AUTH__API_KEYS environment variable
+              (as JSON), never in a YAML file.
+    """
+
+    mode: Literal["api_key", "dev"] = "api_key"
+    api_keys: dict[str, SecretStr] = Field(default_factory=dict)
+
+
 # ─── Root settings ───────────────────────────────────────────────────────────
 class Settings(BaseSettings):
     """Root application settings — aggregates all sub-settings."""
@@ -192,6 +218,7 @@ class Settings(BaseSettings):
     prompt_store: PromptStoreSettings = Field(default_factory=PromptStoreSettings)
     mcp: MCPSettings = Field(default_factory=MCPSettings)
     embedding: EmbeddingSettings = Field(default_factory=EmbeddingSettings)
+    auth: AuthSettings = Field(default_factory=AuthSettings)
 
     def __init__(self, **kwargs: object) -> None:
         # Pre-populate from YAML so pydantic-settings can overlay env vars on top

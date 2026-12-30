@@ -53,7 +53,7 @@ metadata:                          # Optional: metadata for management
 Use Jinja2 syntax for dynamic content:
 
 - `{{ variable }}` — insert a variable
-- `{% if condition %}...{% endif %}` — conditionals
+- `{% if condition %}...{% endif %}` — conditionals (for an optional variable, use `{% if name is defined %}`: a variable that is used but not passed in is an error)
 - `{% for item in list %}...{% endfor %}` — loops
 
 Variables are passed when calling `prompt_store.render(name, variable=value)`.

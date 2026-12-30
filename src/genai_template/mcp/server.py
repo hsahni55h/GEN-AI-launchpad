@@ -20,7 +20,7 @@ QUICK START
 3.  Run the server (stdio — for Claude Desktop):
         python -m genai_template.mcp.server
 
-4.  Or run as HTTP (for team/remote deployments):
+4.  Or run as HTTP (local testing only — see SECURITY below):
         python -m genai_template.mcp.server --transport http --port 8001
 
 ───────────────────────────────────────────────────────────────────────────────
@@ -54,6 +54,20 @@ Tools (callable actions):
 
 Resources (readable data):
   • conversation://{id}    — Read the message history of a conversation
+                             (only conversations owned by mcp.server_user_id)
+
+───────────────────────────────────────────────────────────────────────────────
+SECURITY
+───────────────────────────────────────────────────────────────────────────────
+- The server acts as one user: mcp.server_user_id (default "mcp-user").
+  conversation://{id} only returns a conversation if it belongs to that user,
+  the same rule the REST API uses. Someone else's conversation gets the same
+  "not found" answer as a missing one, so IDs can't be probed.
+- Error messages sent back to the client are generic. The real error is only
+  written to the server log, so internal details (hosts, paths, SQL) don't leak.
+- The HTTP transport has no login yet, so main() refuses to start it unless
+  ENV is "dev" or "test". stdio is fine: only the program that started the
+  server (e.g. Claude Desktop on your machine) can talk to it.
 
 ───────────────────────────────────────────────────────────────────────────────
 HOW TO ADD MORE TOOLS
@@ -88,12 +102,60 @@ DESIGN NOTES
 from __future__ import annotations
 
 import argparse
-from typing import Any
+import uuid
+from typing import TYPE_CHECKING, Any
 
 from genai_template.observability.logging import get_logger
-from genai_template.settings import get_settings
+from genai_template.settings import DEV_MODE_ALLOWED_ENVS, get_settings
+
+if TYPE_CHECKING:
+    from genai_template.memory.conversation_repo import ConversationRepo
 
 logger = get_logger(__name__)
+
+# What MCP clients see when something fails. Details go to the server log only.
+GENERIC_ERROR_MESSAGE = "Sorry, something went wrong. Please try again later."
+
+
+async def read_owned_conversation(
+    repo: ConversationRepo, conversation_id: str, user_id: str
+) -> str:
+    """Return a conversation as text, but only if it belongs to `user_id`.
+
+    This is the same ownership rule as the REST API (sessions.py): a
+    conversation that belongs to someone else gets exactly the same "not found"
+    reply as one that doesn't exist, so a caller can't find out which IDs are real.
+
+    Args:
+        repo: Where conversations are stored.
+        conversation_id: The conversation's UUID, as text.
+        user_id: The user the caller is acting as.
+
+    Returns:
+        The conversation, oldest message first, or a short "not found" message.
+    """
+    try:
+        conv_uuid = uuid.UUID(conversation_id)
+    except ValueError:
+        return f"Invalid conversation ID format: '{conversation_id}'. Expected a UUID."
+
+    not_found = f"Conversation {conversation_id} not found."
+    conversation = await repo.get_conversation(conv_uuid)
+    if conversation is None or conversation.user_id != user_id:
+        return not_found
+
+    messages = await repo.get_messages(conv_uuid)
+    if not messages:
+        return not_found
+
+    lines: list[str] = [f"Conversation: {conversation_id}", "=" * 60]
+    for msg in messages:
+        role_label = msg.role.upper().ljust(10)
+        lines.append(f"{role_label} {msg.content}")
+        if msg.created_at:
+            lines.append(f"           [{msg.created_at.isoformat()}]")
+        lines.append("")
+    return "\n".join(lines)
 
 
 # ─── Server setup ────────────────────────────────────────────────────────────
@@ -146,7 +208,7 @@ def _register_tools(mcp: Any, settings: Any) -> None:
     # ── Tool 1: chat ─────────────────────────────────────────────────────────
 
     @mcp.tool()
-    async def chat(message: str, user_id: str = "mcp-user") -> str:
+    async def chat(message: str) -> str:
         """Send a message to the AI assistant and get a response.
 
         This calls the QA agent with the given message.  The response includes
@@ -157,8 +219,6 @@ def _register_tools(mcp: Any, settings: Any) -> None:
 
         Args:
             message: The question or message to send to the assistant.
-            user_id: An identifier for the user making the request.  Defaults
-                to 'mcp-user' for MCP client calls.
 
         Returns:
             The assistant's answer as a plain string.
@@ -191,11 +251,11 @@ def _register_tools(mcp: Any, settings: Any) -> None:
             # Append confidence so clients know how reliable the answer is
             return f"{answer}\n\n[confidence: {confidence:.0%}]"
 
-        except Exception as exc:
-            logger.error("MCP chat tool error", error=str(exc))
-            # Return a graceful error message rather than raising — MCP clients
-            # handle error strings better than exceptions in most implementations
-            return f"Error processing request: {exc}"
+        except Exception:
+            # Full details go to the server log only. The client gets a generic
+            # message, so internal details (hosts, keys, paths) never leak out.
+            logger.exception("MCP chat tool error")
+            return GENERIC_ERROR_MESSAGE
 
     # ── Tool 2: search_knowledge_base ────────────────────────────────────────
 
@@ -240,9 +300,9 @@ def _register_tools(mcp: Any, settings: Any) -> None:
 
             return "\n".join(lines)
 
-        except Exception as exc:
-            logger.error("MCP search tool error", error=str(exc))
-            return f"Error searching knowledge base: {exc}"
+        except Exception:
+            logger.exception("MCP search tool error")
+            return GENERIC_ERROR_MESSAGE
 
     # ── Add more tools here ───────────────────────────────────────────────────
     # Pattern:
@@ -289,38 +349,21 @@ def _register_resources(mcp: Any, settings: Any) -> None:
         logger.info("MCP resource read: conversation", conversation_id=conversation_id)
 
         try:
-            import uuid
-
             from genai_template.memory.conversation_repo import ConversationRepo
             from genai_template.persistence.database import create_engine, create_session_factory
 
             # Build a minimal DB session — only for this resource call
             engine = create_engine(settings.database)
-            session_factory = create_session_factory(engine)
-            repo = ConversationRepo(session_factory=session_factory)
-
-            conv_uuid = uuid.UUID(conversation_id)
-            messages = await repo.get_messages(conv_uuid)
-
-            if not messages:
-                return f"Conversation {conversation_id} not found or has no messages."
-
-            lines: list[str] = [f"Conversation: {conversation_id}", "=" * 60]
-            for msg in messages:
-                role_label = msg.role.upper().ljust(10)
-                lines.append(f"{role_label} {msg.content}")
-                if msg.created_at:
-                    lines.append(f"           [{msg.created_at.isoformat()}]")
-                lines.append("")
-
-            await engine.dispose()
-            return "\n".join(lines)
-
-        except ValueError:
-            return f"Invalid conversation ID format: '{conversation_id}'. Expected a UUID."
-        except Exception as exc:
-            logger.error("MCP conversation resource error", error=str(exc))
-            return f"Error retrieving conversation: {exc}"
+            try:
+                repo = ConversationRepo(session_factory=create_session_factory(engine))
+                return await read_owned_conversation(
+                    repo, conversation_id, user_id=settings.mcp.server_user_id
+                )
+            finally:
+                await engine.dispose()
+        except Exception:
+            logger.exception("MCP conversation resource error")
+            return GENERIC_ERROR_MESSAGE
 
     # ── Add more resources here ───────────────────────────────────────────────
     # Pattern:
@@ -349,7 +392,7 @@ Examples:
   # Stdio mode (Claude Desktop, local tools)
   python -m genai_template.mcp.server
 
-  # HTTP mode (team/remote deployments)
+  # HTTP mode (local testing only; refused unless ENV is dev or test)
   python -m genai_template.mcp.server --transport http --port 8001
         """,
     )
@@ -378,6 +421,16 @@ Examples:
     transport = args.transport or settings.mcp.server_transport
     host = args.host or settings.mcp.server_host
     port = args.port or settings.mcp.server_port
+
+    # The HTTP transport has no login yet, so anyone who can reach the port
+    # could use it. Only allow it on a developer's machine.
+    if transport == "http":
+        if settings.env not in DEV_MODE_ALLOWED_ENVS:
+            raise SystemExit(
+                f"Refusing to start the MCP server over HTTP with ENV='{settings.env}': "
+                "the HTTP transport has no authentication yet. Use stdio instead."
+            )
+        logger.warning("MCP HTTP transport has NO authentication. Use it only locally.")
 
     mcp = _create_mcp_server()
 

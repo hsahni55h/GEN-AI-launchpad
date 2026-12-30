@@ -19,3 +19,6 @@ prompt_store:
 
 phoenix:
   enabled: true
+
+auth:
+  mode: "dev"                     # no API key needed locally (a warning is logged at startup)

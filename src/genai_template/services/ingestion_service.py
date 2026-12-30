@@ -20,13 +20,10 @@ Example — ingesting a document, then asking about it:
     # QA agent, which calls search_knowledge_base() — that's what actually
     # queries the vector store and finds these chunks.
 
-Two ways to bring in text:
-  ingest_text() — you already have the text (e.g. extracted from a PDF elsewhere)
-  ingest_file()  — give it a path to a .txt or .md file and it reads it for you
-
-To support more file types (PDF, DOCX, HTML), add a parser branch to
-_read_file() below that returns plain text — ingest_text() handles everything
-after that.
+The service only accepts text. It never reads files from the server's disk by
+path, because a caller could then read any file the server can see. To ingest
+a PDF, DOCX or other file, turn it into plain text first and pass that text to
+ingest_text().
 
 Deleting a document removes every chunk stored under its source name:
     await ingestion_service.delete_document("refund_policy.txt")
@@ -36,7 +33,6 @@ the old chunks.
 
 from __future__ import annotations
 
-import pathlib
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
@@ -177,59 +173,6 @@ class IngestionService:
 
             return IngestedDocument(source=source, chunk_count=len(chunks), document_ids=ids)
 
-    # Ingest a file
-    async def ingest_file(
-        self,
-        file_path: str | pathlib.Path,
-        source: str | None = None,
-        *,
-        metadata: dict[str, object] | None = None,
-        chunk_strategy: Literal["fixed", "paragraph"] = "fixed",
-        chunk_size: int = 512,
-        chunk_overlap: int = 64,
-    ) -> IngestedDocument:
-        """Ingest a file from disk.
-
-        Reads the file, extracts its text, and delegates to ingest_text().
-        Currently supports .txt and .md files.
-
-        To add support for more file types (PDF, DOCX, HTML):
-        1. Add a parser branch in _read_file()
-        2. Return plain text — ingest_text() handles the rest.
-
-        Args:
-            file_path:      Path to the file to ingest.
-            source:         Optional override for the source identifier.
-                            Defaults to the filename (e.g. "policy.txt").
-            metadata:       Extra metadata stored with every chunk.
-            chunk_strategy: Chunking strategy ("fixed" or "paragraph").
-            chunk_size:     Target chunk size in characters.
-            chunk_overlap:  Overlap between consecutive chunks.
-
-        Returns:
-            IngestedDocument with source, chunk_count, and document_ids.
-
-        Raises:
-            FileNotFoundError: If file_path doesn't exist.
-            ValueError: If the file type is not supported.
-        """
-        path = pathlib.Path(file_path)
-
-        if not path.exists():
-            raise FileNotFoundError(f"File not found: {file_path}")
-
-        text = _read_file(path)
-        file_source = source or path.name
-
-        return await self.ingest_text(
-            text=text,
-            source=file_source,
-            metadata=metadata,
-            chunk_strategy=chunk_strategy,
-            chunk_size=chunk_size,
-            chunk_overlap=chunk_overlap,
-        )
-
     # Delete
     async def delete_document(self, source: str) -> int:
         """Delete all chunks belonging to a document source.
@@ -261,51 +204,3 @@ class IngestionService:
         For persistent tracking, store source → IDs in the database.
         """
         return list(self._source_index.keys())
-
-
-# File reader
-def _read_file(path: pathlib.Path) -> str:
-    """Read a file and return its text content.
-
-    Currently supports plain text (.txt), markdown (.md), and reStructuredText (.rst).
-    Extend this function to add more file types.
-
-    Args:
-        path: Path to the file.
-
-    Returns:
-        Extracted plain text.
-
-    Raises:
-        ValueError: If the file extension is not supported.
-
-    To add PDF support, install pypdf (pip install pypdf) and add:
-
-        elif suffix == ".pdf":
-            import pypdf
-            reader = pypdf.PdfReader(str(path))
-            return "\\n\\n".join(page.extract_text() for page in reader.pages)
-
-    To add DOCX support, install python-docx (pip install python-docx) and add:
-
-        elif suffix == ".docx":
-            from docx import Document
-            doc = Document(str(path))
-            return "\\n\\n".join(p.text for p in doc.paragraphs if p.text.strip())
-    """
-    suffix = path.suffix.lower()
-
-    if suffix in (".txt", ".md", ".rst"):
-        return path.read_text(encoding="utf-8")
-
-    # Add more file types here, e.g.:
-    # elif suffix == ".pdf":   ...
-    # elif suffix == ".docx":  ...
-    # elif suffix == ".html":  ...
-
-    else:
-        raise ValueError(
-            f"Unsupported file type: {suffix!r}. "
-            f"Supported: .txt, .md, .rst. "
-            f"To add more, extend _read_file() in services/ingestion_service.py"
-        )

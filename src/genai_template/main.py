@@ -3,6 +3,7 @@
 Creates and configures the application:
 1. Loads settings
 2. Sets up observability (logging + tracing) BEFORE creating clients
+   and checks the auth setup is safe (refuses to start if it isn't)
 3. Instantiates the DI container
 4. Registers middleware, exception handlers, and routers
 5. Uses async lifespan for resource init/teardown
@@ -16,13 +17,14 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from genai_template.api.auth import check_auth_settings
 from genai_template.api.exception_handlers import register_exception_handlers
 from genai_template.api.middleware import RequestContextMiddleware
 from genai_template.api.router import api_router
 from genai_template.containers import ApplicationContainer
 from genai_template.observability.logging import setup_logging
 from genai_template.observability.tracing import instrument_app, setup_tracing, shutdown_tracing
-from genai_template.settings import get_settings
+from genai_template.settings import Settings, get_settings
 
 
 @asynccontextmanager
@@ -44,12 +46,24 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await dispose_engine(engine)
 
 
-def create_app() -> FastAPI:
-    """Application factory — builds the fully-configured FastAPI app."""
-    settings = get_settings()
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Application factory — builds the fully-configured FastAPI app.
+
+    Args:
+        settings: Settings to use. Leave it out to load them from config/ and
+            the environment as usual; tests pass their own to try different setups.
+
+    Raises:
+        RuntimeError: If the auth setup is unsafe (dev mode outside dev/test).
+    """
+    settings = settings or get_settings()
 
     # ─── Observability (configure before anything else uses logging) ─────────
     setup_logging(settings)
+
+    # ─── Auth safety check (stop here rather than start an unprotected app) ──
+    check_auth_settings(settings)
+
     setup_tracing(settings)
 
     # ─── FastAPI app ─────────────────────────────────────────────────────────
@@ -69,6 +83,8 @@ def create_app() -> FastAPI:
     # app.state is FastAPI's standard place for app-wide objects; route handlers reach
     # the container from here via Depends() in api/deps.py.
     app.state.container = container
+    # Read by request dependencies such as get_current_user() in api/deps.py.
+    app.state.settings = settings
 
     # ─── Middleware ──────────────────────────────────────────────────────────
     app.add_middleware(

@@ -127,6 +127,16 @@ mcp:
   client_servers: []              # add entries here (see examples above)
   server_name: "genai-template"   # name shown to MCP clients (Claude Desktop etc.)
   server_version: "0.1.0"
-  server_transport: "stdio"       # stdio (Claude Desktop) | http (team deployments)
+  server_transport: "stdio"       # stdio (Claude Desktop) | http (no login yet: dev/test only)
   server_host: "0.0.0.0"         # only used when server_transport is "http"
   server_port: 8001               # only used when server_transport is "http"
+  server_user_id: "mcp-user"      # the MCP server can only read this user's conversations
+
+# ── Authentication ────────────────────────────────────────────────────────────
+# api_key (default) — every request needs "Authorization: Bearer <key>".
+#                     Keys are secrets, so set them as an environment variable,
+#                     never here, e.g. AUTH__API_KEYS='{"alice": "a-long-random-key"}'
+# dev               — no key needed, everyone is "dev-user". Local use only:
+#                     the app refuses to start in this mode unless ENV is dev or test.
+auth:
+  mode: "api_key"

@@ -9,11 +9,10 @@ database, that version wins; otherwise we just use the YAML file.
 
 from __future__ import annotations
 
-from jinja2 import BaseLoader, Environment
-
 from genai_template.observability.logging import get_logger
 from genai_template.prompts.db_store import DbPromptStore
 from genai_template.prompts.models import PromptTemplate
+from genai_template.prompts.rendering import render_prompt
 from genai_template.prompts.yaml_store import YamlPromptStore
 
 logger = get_logger(__name__)
@@ -29,7 +28,6 @@ class CompositePromptStore:
     ) -> None:
         self._yaml_store = yaml_store
         self._db_store = db_store
-        self._jinja_env = Environment(loader=BaseLoader(), autoescape=False)
 
     async def get(self, name: str, version: str | None = None) -> PromptTemplate:
         """Look up a prompt — a database override always wins over the YAML version.
@@ -79,7 +77,9 @@ class CompositePromptStore:
 
         Returns:
             The rendered prompt text.
+
+        Rendering runs in a sandbox (see prompts/rendering.py), so a template
+        cannot run code on the server, and a missing variable is an error.
         """
         template = await self.get(name, version)
-        jinja_template = self._jinja_env.from_string(template.template)
-        return jinja_template.render(**variables)
+        return render_prompt(template.template, **variables)

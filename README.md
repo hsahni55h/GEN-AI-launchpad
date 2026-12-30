@@ -89,7 +89,7 @@ genai-starter-kit/
 │   │   ├── exception_handlers.py # Global error → HTTP response mapping
 │   │   └── v1/
 │   │       ├── chat.py           # POST /chat, /chat/stream, /chat/orchestrate, /chat/fan-out
-│   │       ├── ingest.py         # POST /ingest, /ingest/file, DELETE /ingest/{source}
+│   │       ├── ingest.py         # POST /ingest, DELETE /ingest/{source}
 │   │       ├── sessions.py       # GET /sessions, DELETE /sessions/{id}
 │   │       └── health.py         # GET /health, /health/ready
 │   │
@@ -280,7 +280,6 @@ curl -X POST http://localhost:8000/api/v1/chat/orchestrate \
 | Method | Endpoint | Description |
 |---|---|---|
 | `POST` | `/api/v1/ingest` | Ingest text into the knowledge base |
-| `POST` | `/api/v1/ingest/file` | Ingest a file from the server filesystem |
 | `DELETE` | `/api/v1/ingest/{source}` | Remove a document from the knowledge base |
 | `GET` | `/api/v1/ingest/sources` | List all ingested document sources |
 
@@ -499,7 +498,7 @@ curl -X POST http://localhost:8000/api/v1/ingest \
 
 ### Adding More File Types
 
-The `POST /api/v1/ingest/file` endpoint currently supports `.txt`, `.md`, and `.rst`. To add PDF or DOCX support, extend `_read_file()` in `services/ingestion_service.py` (instructions are in the file comments).
+The API only accepts plain text. There is no endpoint that reads a file from the server's disk by path, because that would let a caller read any file the server can see. To ingest a PDF, DOCX or other file, extract its text on your side and send it to `POST /api/v1/ingest`.
 
 ---
 

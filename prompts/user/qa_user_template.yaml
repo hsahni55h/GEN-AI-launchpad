@@ -3,7 +3,7 @@ version: v1
 template: |
   {{ user_message }}
 
-  {% if context %}
+  {% if context is defined and context %}
   ## Additional Context
   {{ context }}
   {% endif %}

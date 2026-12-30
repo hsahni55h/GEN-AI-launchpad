@@ -3,9 +3,13 @@
 These endpoints give you a REST interface to the RAG ingestion pipeline:
 
   POST   /ingest               — Ingest text into the knowledge base
-  POST   /ingest/file          — Ingest a file by path (server-side path)
   DELETE /ingest/{source}      — Remove all chunks for a document source
   GET    /ingest/sources        — List all ingested sources (in-memory, this session)
+
+There is deliberately no "ingest a file from a path on the server" endpoint.
+Letting a caller name a server path means they could read any file the server
+can read (passwords, keys, config). If you have a file, read it on your side and
+send its text to POST /ingest instead.
 
 ───────────────────────────────────────────────────────────────────────────────
 QUICK START — complete RAG workflow
@@ -39,9 +43,9 @@ See rag/chunker.py for guidance on choosing values.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
 from pydantic import BaseModel, Field
 
 from genai_template.api.deps import CurrentUser, RequestId
@@ -49,6 +53,10 @@ from genai_template.containers import ApplicationContainer
 from genai_template.services.ingestion_service import IngestionService
 
 router = APIRouter(prefix="/ingest", tags=["ingestion"])
+
+# Size limits, so one request can't fill up the server's memory.
+MAX_SOURCE_LENGTH = 500
+MAX_METADATA_KEYS = 50
 
 
 # ─── Request / Response Models ───────────────────────────────────────────────
@@ -62,7 +70,7 @@ class IngestTextRequest(BaseModel):
     )
     source: str = Field(
         min_length=1,
-        max_length=500,
+        max_length=MAX_SOURCE_LENGTH,
         description=(
             "Unique identifier for this document (filename, URL, title, etc.). "
             "Used for filtering search results and deleting the document later. "
@@ -71,8 +79,10 @@ class IngestTextRequest(BaseModel):
     )
     metadata: dict[str, object] | None = Field(
         default=None,
+        max_length=MAX_METADATA_KEYS,
         description=(
-            "Optional key-value pairs stored with every chunk. "
+            "Optional key-value pairs stored with every chunk "
+            f"(at most {MAX_METADATA_KEYS} keys). "
             'Example: {"doc_type": "policy", "department": "legal"}'
         ),
     )
@@ -98,26 +108,8 @@ class IngestTextRequest(BaseModel):
     )
 
 
-class IngestFileRequest(BaseModel):
-    """Request body for POST /ingest/file."""
-
-    file_path: str = Field(
-        description=(
-            "Absolute path to the file on the server filesystem. Supported types: .txt, .md, .rst"
-        )
-    )
-    source: str | None = Field(
-        default=None,
-        description="Optional source override.  Defaults to the filename.",
-    )
-    metadata: dict[str, object] | None = Field(default=None)
-    chunk_strategy: Literal["fixed", "paragraph"] = "fixed"
-    chunk_size: int = Field(default=512, ge=64, le=8192)
-    chunk_overlap: int = Field(default=64, ge=0, le=1024)
-
-
 class IngestResponse(BaseModel):
-    """Response from POST /ingest and POST /ingest/file."""
+    """Response from POST /ingest."""
 
     source: str
     chunk_count: int = Field(description="Number of chunks created and stored")
@@ -184,49 +176,9 @@ async def ingest_text(
     )
 
 
-@router.post("/file", response_model=IngestResponse, status_code=status.HTTP_201_CREATED)
-async def ingest_file(
-    body: IngestFileRequest,
-    user: CurrentUser,
-    request_id: RequestId,
-    service: IngestionService = Depends(get_ingestion_service),
-) -> IngestResponse:
-    """Ingest a text file from the server filesystem.
-
-    Reads the file at the given path, extracts its text, and runs the
-    standard ingestion pipeline.  Useful for batch ingestion scripts
-    or when files are already present on the server.
-
-    Supported file types: .txt, .md, .rst
-    To add PDF or DOCX support, extend _read_file() in ingestion_service.py.
-    """
-    try:
-        result = await service.ingest_file(
-            file_path=body.file_path,
-            source=body.source,
-            metadata=body.metadata,
-            chunk_strategy=body.chunk_strategy,
-            chunk_size=body.chunk_size,
-            chunk_overlap=body.chunk_overlap,
-        )
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
-        ) from exc
-
-    return IngestResponse(
-        source=result.source,
-        chunk_count=result.chunk_count,
-        document_ids=result.document_ids,
-        message=f"Successfully ingested '{result.source}' into {result.chunk_count} chunk(s).",
-    )
-
-
 @router.delete("/{source:path}", response_model=DeleteResponse)
 async def delete_document(
-    source: str,
+    source: Annotated[str, Path(min_length=1, max_length=MAX_SOURCE_LENGTH)],
     user: CurrentUser,
     request_id: RequestId,
     service: IngestionService = Depends(get_ingestion_service),
@@ -239,13 +191,16 @@ async def delete_document(
     Example:
         DELETE /api/v1/ingest/policy.txt
         DELETE /api/v1/ingest/https://example.com/page
+
+    If the source doesn't exist, the 404 message is deliberately plain. It does
+    not list the sources that do exist, because those may belong to other users.
     """
     removed = await service.delete_document(source)
 
     if removed == 0:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Source '{source}' not found. Available sources: {service.list_sources()}",
+            detail="Source not found",
         )
 
     return DeleteResponse(

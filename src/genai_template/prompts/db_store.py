@@ -15,6 +15,7 @@ from sqlalchemy import select
 from genai_template.observability.logging import get_logger
 from genai_template.persistence.models import PromptVersion
 from genai_template.prompts.models import PromptMetadata, PromptTemplate
+from genai_template.prompts.rendering import render_prompt
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -100,15 +101,14 @@ class DbPromptStore:
         Raises:
             PromptNotFoundError: If no active row exists for the given name
                 (or name/version combination).
-        """
-        from jinja2 import BaseLoader, Environment
 
+        Rendering runs in a sandbox (see prompts/rendering.py), so a template
+        cannot run code on the server, and a missing variable is an error.
+        """
         template = await self.get(name, version)
         if not template:
             from genai_template.exceptions import PromptNotFoundError
 
             raise PromptNotFoundError(f"Prompt not found in DB: {name}")
 
-        env = Environment(loader=BaseLoader(), autoescape=False)
-        jinja_template = env.from_string(template.template)
-        return jinja_template.render(**variables)
+        return render_prompt(template.template, **variables)

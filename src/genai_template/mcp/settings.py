@@ -125,9 +125,13 @@ class MCPSettings(BaseSettings):
         server_version: Version string advertised by the MCP server.
         server_transport: How to run the built-in MCP server.
             - "stdio": Default. For Claude Desktop integration.
-            - "http": For team/remote deployments (exposes an HTTP endpoint).
+            - "http": Exposes an HTTP endpoint. It has no login yet, so it is
+              only allowed when ENV is "dev" or "test".
         server_host: Host to bind when server_transport is "http".
         server_port: Port to bind when server_transport is "http".
+        server_user_id: The user this MCP server acts as. The
+            conversation:// resource only returns conversations that belong
+            to this user, the same rule the REST API uses.
     """
 
     enabled: bool = Field(
@@ -153,7 +157,7 @@ class MCPSettings(BaseSettings):
     server_transport: Literal["stdio", "http"] = Field(
         default="stdio",
         description="Transport for the built-in MCP server: 'stdio' for Claude Desktop, "
-        "'http' for remote/team deployments",
+        "'http' for an HTTP endpoint (no login yet, so dev/test only)",
     )
     server_host: str = Field(
         default="0.0.0.0",
@@ -162,4 +166,9 @@ class MCPSettings(BaseSettings):
     server_port: int = Field(
         default=8001,
         description="Port to bind when server_transport is 'http'",
+    )
+    server_user_id: str = Field(
+        default="mcp-user",
+        min_length=1,
+        description="User the MCP server acts as; it can only read this user's conversations",
     )
