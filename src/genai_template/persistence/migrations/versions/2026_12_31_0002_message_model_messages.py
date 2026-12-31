@@ -1,7 +1,7 @@
-"""Add messages.model_messages: the pydantic-ai messages of each turn.
+"""Add messages.model_messages: the exact pydantic-ai messages of each turn.
 
-Multi-turn chat replays these saved messages to the model, so it remembers
-what was said before. Existing rows get NULL and are replayed from their
+On the next turn these saved messages are sent to the model again, so it
+remembers what was said. Existing rows get NULL and are rebuilt from their
 role and text instead (see memory/model_messages.py).
 
 Revision ID: 0002

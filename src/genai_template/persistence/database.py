@@ -1,12 +1,27 @@
-"""Sets up the connection to Postgres \u2014 the engine and the session factory.
+"""Connect to the database: the connection pool and the sessions that use it.
 
-An "engine" is the connection pool itself. A "session" is one unit of work
-(a handful of queries, then a commit) borrowed from that pool. containers.py
-builds one engine and one session factory for the whole app's lifetime; every
-request borrows a session from the factory rather than opening a new
-connection each time.
+What it is:
+    The engine is the connection pool: a few open database connections the
+    app reuses. A session is one unit of work borrowed from the pool (some
+    queries, then a commit). Everything is async, so a request waiting on the
+    database doesn't block the others.
 
-Uses asyncpg for production, aiosqlite for testing (see tests/conftest.py).
+When to use it:
+    You rarely call it yourself. containers.py builds one engine and one
+    session factory for the whole app, and the repositories (for example
+    memory/conversation_repo.py) borrow a session for each piece of work.
+
+How to use it:
+    engine = create_engine(settings.database)
+    session_factory = create_session_factory(engine)
+    async with session_factory() as session:
+        ...
+    await dispose_engine(engine)  # on shutdown
+
+How to change it:
+    DATABASE_URL picks the database: Postgres with asyncpg in production,
+    SQLite with aiosqlite for the demo and tests. Pool size and other
+    options are the DATABASE__* settings (DatabaseSettings in settings.py).
 """
 
 from __future__ import annotations
@@ -22,14 +37,13 @@ if TYPE_CHECKING:
 
 
 def create_engine(settings: DatabaseSettings) -> AsyncEngine:
-    """Create the async connection pool to Postgres, from the database.* settings.
+    """Create the engine (connection pool) from the DATABASE__* settings.
 
-    Args:
-        settings: Database configuration (URL, pool size, overflow, recycle,
-            and echo flag).
+    Connections are checked before use (pool_pre_ping), so a connection the
+    database closed while idle is replaced instead of failing a request.
 
-    Returns:
-        A configured async SQLAlchemy engine.
+    Example:
+        engine = create_engine(settings.database)
     """
     return create_async_engine(
         settings.url,
@@ -42,27 +56,20 @@ def create_engine(settings: DatabaseSettings) -> AsyncEngine:
 
 
 def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
-    """Create a factory that hands out a new session, bound to the given engine, on demand.
+    """Create a factory that gives out a new session on this engine each time it is called.
 
-    Args:
-        engine: The async engine sessions from this factory will use.
-
-    Returns:
-        A session factory bound to the given engine.
+    Example:
+        session_factory = create_session_factory(engine)
+        async with session_factory() as session:
+            ...
     """
-    # expire_on_commit=False: normally, right after commit(), SQLAlchemy marks
-    # every loaded object "stale" so touching its fields triggers a fresh query.
-    # In async code that re-query can't happen safely once the session that
-    # loaded the data has closed, so this keeps using the data already in
-    # memory instead \u2014 without it, reading a message's fields after its
-    # session has ended would raise a confusing error.
+    # expire_on_commit=False: by default, after commit() SQLAlchemy reloads an
+    # object's fields from the database the next time they are read. In async
+    # code that reload fails once the session is closed, so keep the values
+    # already loaded instead.
     return async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
 
 async def dispose_engine(engine: AsyncEngine) -> None:
-    """Close every pooled connection \u2014 called once, on app shutdown.
-
-    Args:
-        engine: The engine whose pooled connections should be closed.
-    """
+    """Close every connection in the pool. Call it once, when the app shuts down."""
     await engine.dispose()
