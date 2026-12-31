@@ -87,10 +87,11 @@ def build_model(settings: LLMSettings) -> Model[Any]:
 
         # base_url=None means the real OpenAI API. Any other address points the
         # same code at an OpenAI-compatible server (Ollama, vLLM, LM Studio, ...).
+        # An empty key becomes None, so local servers that need no key still work.
         base_url = settings.openai_base_url or None
         model = OpenAIModel(
             settings.model_name,
-            provider=OpenAIProvider(api_key=settings.openai_api_key, base_url=base_url),
+            provider=OpenAIProvider(api_key=settings.openai_api_key or None, base_url=base_url),
         )
         logger.info(
             "LLM configured",

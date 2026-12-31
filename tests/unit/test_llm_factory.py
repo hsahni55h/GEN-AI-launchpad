@@ -50,6 +50,13 @@ def test_openai_provider_can_point_at_a_compatible_server() -> None:
     assert model.model_name == "llama3.2"
 
 
+def test_compatible_server_works_without_an_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Local servers like Ollama need no key, so an empty key must not crash."""
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    settings = LLMSettings(provider="openai", openai_base_url="http://localhost:11434/v1")
+    assert isinstance(build_model(settings), OpenAIModel)
+
+
 def test_openai_base_url_short_name_is_read_from_the_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
