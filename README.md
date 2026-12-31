@@ -5,7 +5,7 @@ agents, RAG, chat memory and MCP, with any LLM.**
 
 [![Open in GitHub Codespaces](https://img.shields.io/badge/Open_in-Codespaces-2ea44f?logo=github)](https://codespaces.new/hsahni55h/GEN-AI-launchpad) [![CI](https://github.com/hsahni55h/GEN-AI-launchpad/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hsahni55h/GEN-AI-launchpad/actions/workflows/ci.yml) [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/) [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE) [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv) [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 
-## The idea behind this repository
+## The aim of this repository
 
 I've been working in the GenAI space for a long time now, and one thing kept
 bothering me. Every new project starts the same way: setting up the project
@@ -14,7 +14,7 @@ history, adding document search, wiring up tools, handling errors, and
 getting it ready to deploy. Countless tutorials and videos repeat that same
 setup before they get to the part that matters: your actual idea.
 
-The idea behind this repository is simple: GEN-AI Launchpad does all of that
+The aim of this repository is simple: GEN-AI Launchpad does all of that
 for you, once and properly. It gives you production-ready building blocks for
 agents, RAG, multi-agent systems and MCP, so you plug in your own LLM provider
 and database and go straight to building a production-ready application. It
@@ -101,7 +101,7 @@ provider and the database; the rest is already in place.
 
 ## Contents
 
-- [The idea behind this repository](#the-idea-behind-this-repository)
+- [The aim of this repository](#the-aim-of-this-repository)
 - [Key features](#key-features)
 - [What you can build with it](#what-you-can-build-with-it)
 - [From idea to production](#from-idea-to-production)
