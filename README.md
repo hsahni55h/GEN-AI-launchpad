@@ -439,17 +439,20 @@ class YourVectorStore:
     ) -> list[SearchResult]: ...
     async def upsert(self, documents: list[dict]) -> list[str]: ...
     async def delete(self, ids: list[str]) -> None: ...
-    async def count(self) -> int: ...
+    async def delete_by_source(self, source: str, *, keep_ids: Collection[str] = ()) -> int: ...
+    async def list_sources(self) -> list[str]: ...
+    async def ping(self) -> None: ...
 ```
 
-2. Add a branch in `_build_vector_store()` in `containers.py`:
+2. Add its name to `VectorStoreSettings.provider` in `settings.py`, and a branch in
+   `_build_vector_store()` in `containers.py`. For example, if you added a Qdrant store:
 ```python
 elif s.provider == "qdrant":
     from genai_template.vectorstore.qdrant import QdrantStore
     return QdrantStore(settings=s)
 ```
 
-3. Set `VECTOR_STORE__PROVIDER=qdrant` in your `.env`.
+3. Set `VECTOR_STORE__PROVIDER=<your_store>` in your `.env`.
 
 ---
 

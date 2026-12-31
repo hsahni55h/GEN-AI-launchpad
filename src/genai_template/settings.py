@@ -195,9 +195,9 @@ class VectorStoreSettings(BaseModel):
     """Where document chunks are stored and searched. Variables start with VECTOR_STORE__."""
 
     # in_memory: works out of the box (keyword match only, lost on restart).
-    # azure_search and qdrant are not built yet: picking one stops the app with
-    # a message that explains how to build it.
-    provider: Literal["in_memory", "azure_search", "qdrant"] = "in_memory"
+    # azure_search is not built yet: picking it stops the app with a message
+    # that explains how to build it.
+    provider: Literal["in_memory", "azure_search"] = "in_memory"
     # Name of the search index.
     index_name: str = "knowledge-base"
     # The most results one search can return. The AI picks how many it wants

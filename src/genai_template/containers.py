@@ -162,7 +162,6 @@ def _build_vector_store(settings: VectorStoreSettings) -> VectorStore:
                      lost when the app stops. Fine for demos and small apps.
       azure_search — not built yet. Raises NotImplementedError; its file
                      (vectorstore/azure_search.py) explains how to build it.
-      qdrant       — not built yet. Raises NotImplementedError.
 
     To add a new store:
     1. Write a class with the methods of the VectorStore protocol
@@ -183,18 +182,9 @@ def _build_vector_store(settings: VectorStoreSettings) -> VectorStore:
 
         return AzureAISearchStore(settings=s)  # raises NotImplementedError until built
 
-    elif s.provider == "qdrant":
-        raise NotImplementedError(
-            "The qdrant vector store is not built yet. "
-            "Use VECTOR_STORE__PROVIDER=in_memory for now, or build it: write a class "
-            "with the methods in vectorstore/base.py and add a branch for it in "
-            "_build_vector_store() in containers.py."
-        )
-
     else:
         raise ValueError(
-            f"Unknown vector_store.provider: {s.provider!r}. "
-            "Use 'in_memory', 'azure_search', or 'qdrant'."
+            f"Unknown vector_store.provider: {s.provider!r}. Use 'in_memory' or 'azure_search'."
         )
 
 
@@ -228,7 +218,6 @@ class ApplicationContainer(containers.DeclarativeContainer):
     # Provider is selected by the VECTOR_STORE__PROVIDER setting:
     #   "in_memory"    — the default: keyword search, no external service needed
     #   "azure_search" — not built yet (skeleton with build steps)
-    #   "qdrant"       — not built yet
     vector_store = providers.Singleton(
         _build_vector_store,
         settings=settings.provided.vector_store,
