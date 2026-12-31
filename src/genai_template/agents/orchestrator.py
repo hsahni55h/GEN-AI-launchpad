@@ -24,8 +24,9 @@ file owns the authoritative copy since 3 of the 4 steps are edits made there.
 DESIGN DECISIONS
 ───────────────────────────────────────────────────────────────────────────────
 - The router agent has NO tools and NO AgentDeps — it only needs the user
-  message and the list of intents. This keeps latency low (no DB or vector
-  store calls during routing).
+  message, the list of intents and a text-only copy of the conversation
+  (so it can route follow-ups like "tell me more"). This keeps latency low
+  (no DB or vector store calls during routing).
 - Specialist agents receive the full AgentDeps so they can access memory,
   the vector store, and any other resource they need.
 - The orchestrator is intentionally stateless — all session state lives in
@@ -40,9 +41,11 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 
+from genai_template.agents.base import output_text
 from genai_template.observability.logging import get_logger
 
 if TYPE_CHECKING:
+    from pydantic_ai.messages import ModelMessage
     from pydantic_ai.models import Model
 
     from genai_template.agents.base import AgentDeps
@@ -75,6 +78,10 @@ class IntentClassification(BaseModel):
         description="One-sentence explanation of why this intent was chosen — useful for debugging"
     )
 
+    def to_text(self) -> str:
+        """Describe the routing decision in one line (see agents/base.py TextOutput)."""
+        return f"Route to {self.delegate_to}: {self.reasoning}"
+
 
 class OrchestratorResult(BaseModel):
     """Combines the routing decision with the specialist agent's response.
@@ -94,6 +101,10 @@ class OrchestratorResult(BaseModel):
     routing: IntentClassification = Field(description="The router's classification decision")
     agent_name: str = Field(description="The specialist agent that handled the request")
     output: Any = Field(description="The specialist agent's structured output")
+
+    def to_text(self) -> str:
+        """Return the specialist's reply text (see agents/base.py TextOutput)."""
+        return output_text(self.output)
 
 
 class FanOutResult(BaseModel):
@@ -172,10 +183,12 @@ Rules:
 You must always return a valid classification — never refuse to route.
 """
 
+    # instructions= (not system_prompt=) so the rules are sent on every run,
+    # even when earlier messages of the conversation are passed in.
     router_agent: Agent[None, IntentClassification] = Agent(
         model,
         output_type=IntentClassification,
-        system_prompt=system_prompt,
+        instructions=system_prompt,
         retries=2,
     )
 
@@ -232,8 +245,9 @@ class AgentOrchestrator:
         self,
         message: str,
         deps: AgentDeps,
-        message_history: list[Any] | None = None,
+        message_history: list[ModelMessage] | None = None,
         *,
+        router_history: list[ModelMessage] | None = None,
         fallback_agent: str | None = None,
     ) -> OrchestratorResult:
         """Classify the message and delegate to a single specialist agent.
@@ -248,7 +262,16 @@ class AgentOrchestrator:
             message: The user's message.
             deps: AgentDeps built by the service layer (includes conversation_id,
                   vector_store, prompt_store, etc.).
-            message_history: Previous messages in this conversation (for context).
+            message_history: Previous messages in this conversation, given to
+                the specialist agent. Use text-only history
+                (ConversationManager.load(..., text_only=True)) when different
+                specialists may answer different turns, because each has its
+                own tools.
+            router_history: Previous messages given to the router, so it can
+                route follow-up questions. Should be text only, because the
+                router does not have the specialists' tools (use
+                ConversationManager.load(..., text_only=True)). If left out,
+                the router sees no history.
             fallback_agent: Name of the agent to use if the router returns a
                 `delegate_to` key that isn't in the registry.  If None and the
                 key is missing, a ValueError is raised.  Recommended: set this
@@ -263,7 +286,7 @@ class AgentOrchestrator:
         """
         # Step 1 — Classify intent (router has no deps, pass None)
         logger.info("Routing message", preview=message[:80])
-        routing_result = await self._router.run(message)
+        routing_result = await self._router.run(message, message_history=router_history or [])
         classification = routing_result.output
 
         logger.info(
@@ -316,7 +339,7 @@ class AgentOrchestrator:
         message: str,
         deps: AgentDeps,
         agent_names: list[str],
-        message_history: list[Any] | None = None,
+        message_history: list[ModelMessage] | None = None,
         *,
         return_exceptions: bool = True,
     ) -> FanOutResult:
@@ -334,7 +357,8 @@ class AgentOrchestrator:
             agent_names: List of agent keys to invoke.  All must exist in the
                 registry unless return_exceptions=True.
             message_history: Shared conversation history (all agents get the
-                same history).
+                same history). Use text-only history here (see route()),
+                because each agent has its own tools.
             return_exceptions: If True (default), a failed agent's error is
                 captured in FanOutResult.errors instead of raising.  Set False
                 to propagate the first exception immediately.

@@ -15,7 +15,7 @@ import pytest
 from pydantic_ai.models.test import TestModel
 from tests.conftest import FakeVectorStore
 
-from genai_template.agents.base import AgentDeps
+from genai_template.agents.base import AgentDeps, TextOutput, output_text
 from genai_template.agents.qa_agent import QAAnswer, create_qa_agent
 from genai_template.prompts.yaml_store import YamlPromptStore
 
@@ -61,3 +61,21 @@ async def test_qa_agent_with_custom_response(agent_deps: AgentDeps) -> None:
     # Verify structure
     assert isinstance(result.output, QAAnswer)
     assert isinstance(result.output.citations, list)
+
+
+# ─── to_text() ───────────────────────────────────────────────────────────────
+
+
+def test_qa_answer_to_text_is_the_answer() -> None:
+    answer = QAAnswer(answer="Paris.", confidence=0.9)
+    assert isinstance(answer, TextOutput)
+    assert output_text(answer) == "Paris."
+
+
+def test_output_text_passes_plain_strings_through() -> None:
+    assert output_text("hello") == "hello"
+
+
+def test_output_text_rejects_outputs_without_to_text() -> None:
+    with pytest.raises(TypeError, match="to_text"):
+        output_text(object())

@@ -13,7 +13,7 @@ memory/manager.py.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSON, UUID
@@ -76,6 +76,12 @@ class Message(Base):
     # can inspect exactly what happened during a turn, not just the final reply.
     tool_calls: Mapped[dict[str, object] | None] = mapped_column(JSON, nullable=True)
     tool_results: Mapped[dict[str, object] | None] = mapped_column(JSON, nullable=True)
+    # The exact pydantic-ai messages for this side of the turn, as JSON. They
+    # are replayed to the model on the next turn so it remembers the
+    # conversation. `content` above keeps the readable text for the API.
+    # Empty for rows that only have text (summaries, fan-out replies).
+    # See memory/model_messages.py.
+    model_messages: Mapped[list[dict[str, object]] | None] = mapped_column(JSON, nullable=True)
     model: Mapped[str | None] = mapped_column(String(100), nullable=True)
     tokens_in: Mapped[int | None] = mapped_column(Integer, nullable=True)
     tokens_out: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -84,7 +90,13 @@ class Message(Base):
     # Which system prompt version produced this reply — useful for answering
     # "did answers get better or worse after we changed the prompt?" later.
     prompt_version: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Set by Python with microseconds (server_default is the fallback for
+    # plain SQL inserts). The database clock can give two messages saved
+    # close together the same time (SQLite only counts whole seconds), and
+    # then they could load in the wrong order.
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), server_default=func.now()
+    )
 
     conversation: Mapped[Conversation] = relationship("Conversation", back_populates="messages")
 

@@ -122,7 +122,7 @@ async def get_session_messages(
     user: CurrentUser,
     repo: ConversationRepo = Depends(get_conversation_repo),
 ) -> list[MessageResponse]:
-    """Get all messages in a conversation."""
+    """Get the messages of a conversation (the newest 50, oldest first)."""
     await _get_owned_conversation(repo, session_id, user)
     messages = await repo.get_messages(session_id)
     return [

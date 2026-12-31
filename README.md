@@ -259,7 +259,7 @@ View LLM traces at **http://localhost:6006** (set `PHOENIX__ENABLED=true` in `.e
 | Method | Endpoint | Description |
 |---|---|---|
 | `POST` | `/api/v1/chat` | Send a message, get a response |
-| `POST` | `/api/v1/chat/stream` | Streaming response (SSE) |
+| `POST` | `/api/v1/chat/stream` | Streaming response (SSE): text pieces, then a `done` event (or an `error` event) |
 | `POST` | `/api/v1/chat/orchestrate` | Route to the right specialist agent automatically |
 | `POST` | `/api/v1/chat/fan-out` | Send to multiple agents in parallel and combine results |
 

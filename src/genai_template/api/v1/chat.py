@@ -2,7 +2,11 @@
 
 Endpoint summary:
   POST /chat             — Single-agent Q&A (direct call to QA agent).
-  POST /chat/stream      — Same as /chat but streamed as Server-Sent Events.
+  POST /chat/stream      — Same as /chat but streamed as Server-Sent Events:
+                           plain "message" events carry new pieces of the
+                           answer text, then one "done" event carries
+                           {"conversation_id", "answer"} as JSON. If anything
+                           fails, an "error" event is sent instead of "done".
   POST /chat/orchestrate — Multi-agent: router classifies intent → specialist
                            agent handles the request.  Returns routing metadata
                            alongside the answer so callers can see *why* a
@@ -16,6 +20,7 @@ All endpoints share the same ChatRequest body schema.
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -28,10 +33,12 @@ from genai_template.agents.orchestrator import IntentClassification
 from genai_template.agents.qa_agent import QAAnswer
 from genai_template.api.deps import CurrentUser, RequestId
 from genai_template.containers import ApplicationContainer
-from genai_template.services.chat_service import ChatService
+from genai_template.observability.logging import get_logger
+from genai_template.services.chat_service import ChatService, StreamDelta
 from genai_template.services.orchestrate_service import OrchestrateService
 
 router = APIRouter(prefix="/chat", tags=["chat"])
+logger = get_logger(__name__)
 
 
 # ─── Request / Response Models ───────────────────────────────────────────────
@@ -175,15 +182,38 @@ async def chat_stream(
     request_id: RequestId,
     service: ChatService = Depends(get_chat_service),
 ) -> EventSourceResponse:
-    """Stream a chat response as Server-Sent Events (single QA agent)."""
+    """Stream a chat response as Server-Sent Events (single QA agent).
+
+    Events, in order:
+      - "message" (the default SSE event): data is the next piece of text.
+      - "done": data is {"conversation_id": ..., "answer": ...} as JSON,
+        sent after the reply has been saved.
+      - "error": sent instead of "done" if the agent fails. data is
+        {"detail": ...} as JSON. Nothing is saved for that turn.
+    """
 
     async def event_generator() -> AsyncIterator[dict[str, str]]:
-        async for chunk in service.chat_stream(
-            message=body.message,
-            user_id=user.id,
-            conversation_id=body.conversation_id,
-        ):
-            yield {"data": chunk}
+        # The response has already started (status 200) by the time an error
+        # can happen, so errors are reported as an SSE event, not an HTTP code.
+        try:
+            async for event in service.chat_stream(
+                message=body.message,
+                user_id=user.id,
+                conversation_id=body.conversation_id,
+            ):
+                if isinstance(event, StreamDelta):
+                    yield {"data": event.text}
+                else:
+                    done = {"conversation_id": str(event.conversation_id), "answer": event.answer}
+                    yield {"event": "done", "data": json.dumps(done)}
+        except Exception:
+            # Log the real error; don't send its text to the client, it may
+            # contain internal details.
+            logger.exception("Chat stream failed", request_id=request_id)
+            yield {
+                "event": "error",
+                "data": json.dumps({"detail": "The answer could not be generated."}),
+            }
 
     return EventSourceResponse(event_generator())
 

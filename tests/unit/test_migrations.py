@@ -79,3 +79,23 @@ async def test_downgrade_removes_the_tables(migrated_db: str) -> None:
     await engine.dispose()
 
     assert tables.isdisjoint(Base.metadata.tables)
+
+
+async def _message_columns(url: str) -> set[str]:
+    engine = create_async_engine(url)
+    async with engine.connect() as conn:
+        columns = await conn.run_sync(
+            lambda sync_conn: {c["name"] for c in inspect(sync_conn).get_columns("messages")}
+        )
+    await engine.dispose()
+    return columns
+
+
+async def test_model_messages_column_upgrade_and_downgrade(migrated_db: str) -> None:
+    assert "model_messages" in await _message_columns(migrated_db)
+
+    await asyncio.to_thread(command.downgrade, _alembic_config(migrated_db), "0001")
+    assert "model_messages" not in await _message_columns(migrated_db)
+
+    await asyncio.to_thread(command.upgrade, _alembic_config(migrated_db), "head")
+    assert "model_messages" in await _message_columns(migrated_db)

@@ -9,9 +9,12 @@ operations.  The services (ChatService, OrchestrateService) only talk to
 this class — they never touch the cache or repo directly.
 
 Responsibilities:
-  1. LOAD    — fetch history (Redis first, Postgres fallback)
+  1. LOAD    — fetch history (Redis first, Postgres fallback) and return it as
+               pydantic-ai ModelMessages, ready for agent.run(message_history=...)
   2. WINDOW  — trim the loaded history to a token budget before returning it
-  3. APPEND  — write-through to both Redis and Postgres on every new message
+  3. SAVE    — save_turn() writes a user message and its reply together, in one
+               transaction, only after the agent has answered (write-through
+               to both Redis and Postgres)
   4. SUMMARISE — compress old messages into a rolling summary when the
                   conversation gets too long to fit in the context window
   5. CREATE  — create new conversations with optional auto-generated titles
@@ -63,11 +66,13 @@ HOW TO TRIGGER SUMMARISATION FROM YOUR SERVICE
 ───────────────────────────────────────────────────────────────────────────────
     from genai_template.memory.manager import Summarizer
 
-    async def my_summarizer(messages: list[dict]) -> str:
+    from genai_template.memory.model_messages import to_model_messages
+
+    async def my_summarizer(messages: list[MessageDict]) -> str:
         # Use whatever LLM you prefer — a cheap/fast model is ideal
         result = await cheap_agent.run(
             "Summarise this conversation in 2-3 sentences:",
-            message_history=messages,
+            message_history=to_model_messages(messages),
         )
         return result.output.summary  # or .answer, .text, etc.
 
@@ -84,11 +89,18 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Awaitable, Callable
-from typing import Any
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any
 
 from genai_template.memory.conversation_repo import ConversationRepo
+from genai_template.memory.model_messages import (
+    dump_model_messages,
+    split_turn,
+    to_model_messages,
+)
 from genai_template.memory.session_cache import SessionCache
 from genai_template.memory.token_utils import (
+    SUMMARY_ROLE,
     MessageDict,
     estimate_messages_tokens,
     make_summary_message,
@@ -96,6 +108,11 @@ from genai_template.memory.token_utils import (
     window_to_token_budget,
 )
 from genai_template.observability.logging import get_logger
+
+if TYPE_CHECKING:
+    from pydantic_ai.messages import ModelMessage
+
+    from genai_template.persistence.models import Message
 
 logger = get_logger(__name__)
 
@@ -105,8 +122,10 @@ logger = get_logger(__name__)
 # LLM library — the caller decides how summarisation is performed.
 #
 # Example summarizer that uses a Pydantic AI agent:
-#   async def summarizer(messages: list[dict]) -> str:
-#       result = await fast_agent.run("Summarise:", message_history=messages)
+#   async def summarizer(messages: list[MessageDict]) -> str:
+#       result = await fast_agent.run(
+#           "Summarise:", message_history=to_model_messages(messages)
+#       )
 #       return result.output.summary
 Summarizer = Callable[[list[MessageDict]], Awaitable[str]]
 
@@ -145,13 +164,18 @@ class ConversationManager:
         self,
         conversation_id: uuid.UUID,
         max_tokens: int | None = None,
-    ) -> list[MessageDict]:
-        """Load conversation history with automatic token-aware windowing.
+        *,
+        text_only: bool = False,
+    ) -> list[ModelMessage]:
+        """Load conversation history, ready to pass to agent.run().
 
         1. Check Redis first (O(1) lookup).
         2. On cache miss, load from Postgres and repopulate Redis.
         3. Apply token windowing — trim oldest messages if the history
-           would exceed max_tokens.
+           would exceed max_tokens. Whole turns are kept together: the
+           history never starts with a reply whose question was trimmed.
+        4. Turn the saved rows into pydantic-ai ModelMessages (see
+           memory/model_messages.py).
 
         The windowing step ensures that what you pass to agent.run() as
         message_history always fits within the LLM's context window, even
@@ -164,33 +188,38 @@ class ConversationManager:
                 instance-level default_token_budget set at construction.
                 Pass 0 or None for unlimited (not recommended for
                 production, can cause context window overflows).
+            text_only: Replay only the readable text of each message, not
+                the saved tool calls. Use this for an agent that does not
+                have the same tools, such as the router in orchestrator.py.
 
         Returns:
-            List of message dicts in chronological order (oldest first),
+            pydantic-ai messages in chronological order (oldest first),
             trimmed to fit within max_tokens.  Ready to pass directly to
             agent.run(..., message_history=history).
         """
         budget = max_tokens if max_tokens is not None else self._default_token_budget
+        rows = _apply_window(await self._load_rows(conversation_id), budget)
+        return to_model_messages(rows, text_only=text_only)
 
+    async def _load_rows(self, conversation_id: uuid.UUID) -> list[MessageDict]:
+        """Get all saved messages of a conversation: Redis first, then the database."""
         # ── Try Redis first (fast path) ──────────────────────────────────────
         cached = await self._cache.get_messages(conversation_id)
         if cached is not None:
             logger.debug("Cache hit", conversation_id=str(conversation_id))
             await self._cache.refresh_ttl(conversation_id)
-            return _apply_window(cached, budget)
+            return cached
 
         # ── Cache miss — load from Postgres ──────────────────────────────────
         logger.debug("Cache miss, loading from DB", conversation_id=str(conversation_id))
         db_messages = await self._repo.get_messages(conversation_id)
-        messages: list[MessageDict] = [
-            MessageDict(role=msg.role, content=msg.content) for msg in db_messages
-        ]
+        messages = [_to_message_dict(msg) for msg in db_messages]
 
         # Repopulate Redis so the next turn is fast
         if messages:
             await self._cache.set_messages(conversation_id, messages)
 
-        return _apply_window(messages, budget)
+        return messages
 
     async def get_full_history(
         self, conversation_id: uuid.UUID, limit: int = 200
@@ -246,8 +275,8 @@ class ConversationManager:
             role: Message role — "user", "assistant", "system", or "summary".
             content: The message text.
             model: LLM model name used for this response (assistant only).
-            tokens_in: Prompt token count from result.usage().request_tokens.
-            tokens_out: Response token count from result.usage().response_tokens.
+            tokens_in: Prompt token count from result.usage().input_tokens.
+            tokens_out: Response token count from result.usage().output_tokens.
             cost: Estimated cost in USD (tokens x per-token price).
             latency_ms: End-to-end latency for the LLM call.
             prompt_version: Which prompt template version was used.
@@ -277,6 +306,109 @@ class ConversationManager:
                 conversation_id=str(conversation_id),
                 error=str(exc),
             )
+
+    async def save_turn(
+        self,
+        conversation_id: uuid.UUID,
+        *,
+        user_message: str,
+        reply: str,
+        new_messages: list[ModelMessage] | None = None,
+        started_at: datetime | None = None,
+        create_for_user_id: str | None = None,
+        model: str | None = None,
+        tokens_in: int | None = None,
+        tokens_out: int | None = None,
+        latency_ms: int | None = None,
+    ) -> None:
+        """Save a finished turn: the user's message and the reply, together.
+
+        Call this only after the agent has answered. Both rows (and the
+        conversation itself, if it is new) are written in one database
+        transaction, so a failed agent call leaves nothing behind: no
+        question without an answer, and no empty conversation.
+
+        Args:
+            conversation_id: The conversation this turn belongs to.
+            user_message: The user's text.
+            reply: The reply as plain text (the output's to_text()).
+            new_messages: result.new_messages() from the agent run. Saved so
+                the next turn can replay them. Leave out when the reply has
+                no single agent run behind it (e.g. fan-out); then the text
+                is replayed instead.
+            started_at: When the user sent the message. Defaults to now.
+            create_for_user_id: Set when the conversation is new; it is
+                created in the same transaction, titled from user_message.
+            model: LLM model name that produced the reply.
+            tokens_in: Input tokens, from result.usage().input_tokens.
+            tokens_out: Output tokens, from result.usage().output_tokens.
+            latency_ms: How long the agent call took.
+
+        Example:
+            result = await agent.run(message, deps=deps, message_history=history)
+            await manager.save_turn(
+                conversation_id,
+                user_message=message,
+                reply=result.output.to_text(),
+                new_messages=result.new_messages(),
+            )
+        """
+        user_row = MessageDict(role="user", content=user_message)
+        reply_row = MessageDict(role="assistant", content=reply)
+        if new_messages:
+            user_part, reply_part = split_turn(new_messages)
+            user_row["model_messages"] = dump_model_messages(user_part)
+            reply_row["model_messages"] = dump_model_messages(reply_part)
+
+        # Set the times here rather than in the database. Both rows are saved
+        # in one transaction, where the database clock would give them the
+        # same time, and then the question and answer could load in the
+        # wrong order.
+        asked_at = started_at or datetime.now(UTC)
+        answered_at = max(datetime.now(UTC), asked_at + timedelta(microseconds=1))
+
+        await self._repo.add_turn(
+            conversation_id,
+            [
+                {**user_row, "created_at": asked_at},
+                {
+                    **reply_row,
+                    "created_at": answered_at,
+                    "model": model,
+                    "tokens_in": tokens_in,
+                    "tokens_out": tokens_out,
+                    "latency_ms": latency_ms,
+                },
+            ],
+            create_for_user_id=create_for_user_id,
+            title=_auto_title(user_message) if create_for_user_id is not None else None,
+        )
+        if create_for_user_id is not None:
+            logger.info(
+                "Conversation created",
+                conversation_id=str(conversation_id),
+                user_id=create_for_user_id,
+            )
+
+        # Update the Redis cache (best-effort — the data is safe in Postgres).
+        try:
+            await self._cache.append_message(conversation_id, user_row)
+            await self._cache.append_message(conversation_id, reply_row)
+        except Exception as exc:
+            logger.warning(
+                "Redis cache append failed — data is safe in Postgres",
+                conversation_id=str(conversation_id),
+                error=str(exc),
+            )
+            # A half-updated cache would replay a question without its answer.
+            await self._invalidate_cache_quietly(conversation_id)
+
+    async def _invalidate_cache_quietly(self, conversation_id: uuid.UUID) -> None:
+        """Drop a conversation from the cache, ignoring a cache that is down."""
+        try:
+            await self._cache.invalidate(conversation_id)
+        except Exception:
+            logger.warning("Redis cache invalidate failed", conversation_id=str(conversation_id))
 
     # ─── Create ──────────────────────────────────────────────────────────────
     async def create_conversation(
@@ -424,7 +556,7 @@ class ConversationManager:
         if messages is None:
             # Not in cache yet — load from DB
             db_messages = await self._repo.get_messages(conversation_id)
-            messages = [MessageDict(role=m.role, content=m.content) for m in db_messages]
+            messages = [_to_message_dict(m) for m in db_messages]
 
         # ── Step 2: Check if summarisation is needed ─────────────────────────
         total_tokens = estimate_messages_tokens(messages)
@@ -494,10 +626,28 @@ class ConversationManager:
 
 # ─── Private Helpers ─────────────────────────────────────────────────────────
 def _apply_window(messages: list[MessageDict], budget: int) -> list[MessageDict]:
-    """Apply token windowing if budget > 0, otherwise return messages unchanged."""
-    if budget <= 0:
-        return messages
-    return window_to_token_budget(messages, max_tokens=budget)
+    """Trim messages to the token budget (if budget > 0), keeping whole turns.
+
+    After trimming, the history may start with a reply whose question was cut
+    off. That reply is dropped too: a model reply (or tool result) with no
+    question before it confuses the model, and some providers reject it. A
+    leading summary message is kept.
+    """
+    if budget > 0:
+        messages = window_to_token_budget(messages, max_tokens=budget)
+    start = 1 if messages and messages[0].get("role") == SUMMARY_ROLE else 0
+    end = start
+    while end < len(messages) and messages[end].get("role") == "assistant":
+        end += 1
+    return messages[:start] + messages[end:]
+
+
+def _to_message_dict(message: Message) -> MessageDict:
+    """Turn a saved Message row into a MessageDict (with its model messages, if any)."""
+    row = MessageDict(role=message.role, content=message.content)
+    if message.model_messages:
+        row["model_messages"] = message.model_messages
+    return row
 
 
 def _auto_title(first_message: str, max_length: int = 72) -> str:
