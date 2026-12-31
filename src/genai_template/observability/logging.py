@@ -52,14 +52,20 @@ def setup_logging(settings: Settings, stream: TextIO | None = None) -> None:
         structlog.processors.TimeStamper(fmt="iso"),
         _add_otel_context,
         structlog.processors.StackInfoRenderer(),
-        structlog.processors.format_exc_info,
         structlog.processors.UnicodeDecoder(),
     ]
 
+    # The last steps that turn a log event into text.
+    # - dev: ConsoleRenderer prints exceptions itself (nicely, if `rich` is
+    #   installed). It must get the raw exception, so format_exc_info is NOT
+    #   used here; using it makes structlog warn "Remove format_exc_info".
+    # - everything else: format_exc_info turns the exception into a plain
+    #   "exception" text field, then JSONRenderer writes one JSON line.
+    render_steps: list[structlog.types.Processor]
     if is_dev:
-        renderer: structlog.types.Processor = structlog.dev.ConsoleRenderer()
+        render_steps = [structlog.dev.ConsoleRenderer()]
     else:
-        renderer = structlog.processors.JSONRenderer()
+        render_steps = [structlog.processors.format_exc_info, structlog.processors.JSONRenderer()]
 
     structlog.configure(
         processors=[
@@ -75,7 +81,7 @@ def setup_logging(settings: Settings, stream: TextIO | None = None) -> None:
     formatter = structlog.stdlib.ProcessorFormatter(
         processors=[
             structlog.stdlib.ProcessorFormatter.remove_processors_meta,
-            renderer,
+            *render_steps,
         ],
     )
     handler = logging.StreamHandler(stream or sys.stdout)
