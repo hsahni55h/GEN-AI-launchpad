@@ -53,17 +53,27 @@ python -m genai_template.mcp.server --transport http --port 8001   # local testi
 ```
 
 For Claude Desktop, add this under `"mcpServers"` in `claude_desktop_config.json`.
-`uv --directory` runs the server with this project's packages from any folder,
-and the settings come from the project's `.env` (if Claude Desktop can't find
-`uv`, use its full path, from `which uv`):
+`uv --directory` runs the server with this project's packages from any folder
+(if Claude Desktop can't find `uv`, use its full path, from `which uv`):
 
 ```json
 "genai-template": {
   "command": "uv",
   "args": ["--directory", "/absolute/path/to/GEN-AI-launchpad",
-           "run", "python", "-m", "genai_template.mcp.server"]
+           "run", "python", "-m", "genai_template.mcp.server"],
+  "env": {
+    "MCP__SERVER_USER_ID": "alice",
+    "DATABASE_URL": "postgresql+asyncpg://genai:genai@localhost:5432/genai_template",
+    "REDIS_URL": "redis://localhost:6379/0"
+  }
 }
 ```
+
+The server reads the project's `.env` too, so the `LLM__*` settings (and the
+database and Redis, if they are there already) can stay in `.env`; values in
+`"env"` win. The `chat` tool saves conversations, so it needs the same
+database and Redis as the API. With the default `in_memory` store, its
+knowledge base is its own, separate from the API's.
 
 Server settings: `MCP__SERVER_TRANSPORT` (`stdio` or `http`), `MCP__SERVER_HOST`,
 `MCP__SERVER_PORT` (default 8001), `MCP__SERVER_NAME` and `MCP__SERVER_USER_ID`

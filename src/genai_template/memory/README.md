@@ -14,6 +14,12 @@ database (Postgres, the source of truth; see [persistence](../persistence/README
 and the newest messages in Redis (a fast in-memory store) for quick reads.
 If Redis is down, it reads from the database, so chat keeps working.
 
+How the cache fills: a new message is added to the cache only if that
+conversation is already cached. So a new conversation's first turn goes only
+to the database; the next `load()` reads it from there and fills the cache.
+The cache keeps the newest `MEMORY__HISTORY_LIMIT` messages (default 50) and
+forgets an idle conversation after `REDIS__SESSION_TTL_SECONDS`.
+
 LLMs count text in **tokens** (pieces of words) and can only read so many at
 once (the context window). So `load()` returns only the newest messages that
 fit in a token budget. Long chats can also be folded into one short summary;

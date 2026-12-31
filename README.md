@@ -298,15 +298,21 @@ These are choices that keep the code easy to read. Change them when your app
 needs it.
 
 - **Memory is a window.** The LLM sees the newest 50 messages of a
-  conversation (`MEMORY__HISTORY_LIMIT`), trimmed further to fit a token
-  budget. Older messages stay in the database. Summarising old messages is
-  built in but switched off; see the commented-out call in
+  conversation, trimmed further to fit a token budget. Change the number with
+  `MEMORY__HISTORY_LIMIT`. Older messages stay in the database. Redis only
+  caches recent messages to make reads fast; if it is down, chat reads from
+  the database (see [memory/](src/genai_template/memory/README.md)).
+  Summarising old messages is built in but switched off; see the
+  commented-out call in
   [`services/chat_service.py`](src/genai_template/services/chat_service.py).
 - **One knowledge base for everyone.** Every user searches the same
   documents. To keep documents per user or per team, store an owner with each
   chunk and filter searches by it.
-- **The MCP server is its own process.** With the `in_memory` store it doesn't
-  see documents added through the HTTP API. Use a shared store for that.
+- **The MCP server is its own process.** With the `in_memory` store its
+  knowledge base is separate from the API's, so it doesn't see documents
+  added through the HTTP API. Use a shared store for that. Its `chat` tool
+  saves conversations as one user (`MCP__SERVER_USER_ID`), in the same
+  database and Redis as the API (see [mcp/](src/genai_template/mcp/README.md)).
 - **Rate limits are not passed on.** When the LLM provider still says "too
   many requests" after the retries, the API answers 429, but without the
   provider's `Retry-After` header.

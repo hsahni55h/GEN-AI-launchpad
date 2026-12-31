@@ -11,7 +11,7 @@
 # /app/alembic.ini). The app finds prompts/ and .env next to src/, and
 # `alembic upgrade head` works from /app, exactly as on your laptop.
 
-# ─── Build stage: install dependencies ───────────────────────────────────────
+# Build stage: install dependencies
 FROM python:3.12-slim AS builder
 
 # uv, pinned so builds are repeatable. Update the tag on purpose.
@@ -36,7 +36,7 @@ COPY src/ ./src/
 COPY prompts/ ./prompts/
 RUN uv sync --frozen --no-dev
 
-# ─── Runtime stage: minimal image ────────────────────────────────────────────
+# Runtime stage: minimal image
 FROM python:3.12-slim AS runtime
 
 # Run as a normal user, not root. /app/data is the one folder it may write to
