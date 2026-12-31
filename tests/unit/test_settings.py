@@ -118,6 +118,26 @@ def test_embedding_reuses_llm_key_unless_it_has_its_own(monkeypatch: pytest.Monk
     assert Settings(_env_file=None).embedding.api_key == "sk-embedding"
 
 
+def test_keys_and_addresses_lose_stray_spaces_and_newlines(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A key pasted with a trailing newline is not a valid HTTP header, so
+    # every LLM call would fail.
+    monkeypatch.setenv("LLM__MODEL", " openai:gpt-4o\n")
+    monkeypatch.setenv("LLM__API_KEY", "  sk-pasted\r\n")
+    monkeypatch.setenv("LLM__BASE_URL", "http://localhost:11434/v1 \n")
+    monkeypatch.setenv("EMBEDDING__MODEL", "openai:text-embedding-3-small\n")
+    monkeypatch.setenv("VECTOR_STORE__AZURE_SEARCH_API_KEY", "search-key\n")
+    monkeypatch.setenv("AUTH__API_KEYS", '{"alice": " alice-key\\n"}')
+    settings = Settings(_env_file=None)
+    assert settings.llm.model == "openai:gpt-4o"
+    assert settings.llm.api_key == "sk-pasted"
+    assert settings.llm.base_url == "http://localhost:11434/v1"
+    assert settings.embedding.api_key == "sk-pasted"  # copied after trimming
+    assert settings.vector_store.azure_search_api_key == "search-key"
+    assert settings.auth.api_keys["alice"].get_secret_value() == "alice-key"
+
+
 def test_embedding_never_gets_the_key_of_another_provider(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

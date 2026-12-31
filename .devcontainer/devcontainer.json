@@ -22,7 +22,13 @@
     "vscode": {
       "extensions": ["ms-python.python"],
       "settings": {
-        "python.defaultInterpreterPath": "${containerWorkspaceFolder}/.venv/bin/python"
+        // The editor uses the project's .venv (made by uv sync).
+        "python.defaultInterpreterPath": "${containerWorkspaceFolder}/.venv/bin/python",
+        // Don't type "source .venv/bin/activate" into new terminals. It can
+        // land in a terminal already running `make demo` and stop the server.
+        // Not needed anyway: every command here runs through `uv run`.
+        "python.terminal.activateEnvironment": false,
+        "python-envs.terminal.autoActivationType": "off"
       }
     }
   }

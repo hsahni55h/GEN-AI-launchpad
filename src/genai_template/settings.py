@@ -37,9 +37,17 @@ from __future__ import annotations
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    Field,
+    SecretStr,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import (
     BaseSettings,
     EnvSettingsSource,
@@ -67,6 +75,11 @@ SHORT_NAMES: dict[str, str] = {
 # Environments where unsafe local-only shortcuts are allowed: auth "dev" mode and
 # the MCP HTTP transport (which has no login). Anywhere else the app refuses them.
 DEV_MODE_ALLOWED_ENVS = frozenset({"dev", "test"})
+
+# A text setting with spaces and line breaks removed from both ends. Used for
+# keys, addresses and model names, because a key pasted with a stray newline
+# is not a valid HTTP header and makes every LLM call fail.
+Trimmed = Annotated[str, StringConstraints(strip_whitespace=True)]
 
 
 # Settings sections. Each is a plain pydantic model; only the root Settings
@@ -115,16 +128,16 @@ class LLMSettings(BaseModel):
     """
 
     # "<provider>:<model name>" (the pydantic-ai model string), or "test".
-    model: str = "openai:gpt-4o"
+    model: Trimmed = "openai:gpt-4o"
     # The provider's API key. If empty, the provider reads its own usual
     # environment variable (OPENAI_API_KEY, ANTHROPIC_API_KEY, GOOGLE_API_KEY, ...).
-    api_key: str = ""
+    api_key: Trimmed = ""
     # Address of an OpenAI-compatible server (Ollama, vLLM, LM Studio, ...).
     # Only used with "openai:" models. If empty, the real OpenAI API is used.
-    base_url: str = ""
+    base_url: Trimmed = ""
     # Azure OpenAI only (models written "azure:<deployment name>"): your
     # resource address, e.g. https://my-resource.openai.azure.com, and API version.
-    azure_endpoint: str = ""
+    azure_endpoint: Trimmed = ""
     azure_api_version: str = "2024-12-01-preview"
 
     # 0 gives nearly the same answer every time; higher gives more varied answers.
@@ -188,8 +201,8 @@ class VectorStoreSettings(BaseModel):
     use_semantic_ranker: bool = True
 
     # Azure AI Search. Short names: AZURE_SEARCH_ENDPOINT, AZURE_SEARCH_API_KEY.
-    azure_search_endpoint: str = ""
-    azure_search_api_key: str = ""
+    azure_search_endpoint: Trimmed = ""
+    azure_search_api_key: Trimmed = ""
 
 
 class PhoenixSettings(BaseModel):
@@ -242,17 +255,22 @@ class EmbeddingSettings(BaseModel):
     """
 
     # "fake" or "<provider>:<model name>" (the pydantic-ai embedding model string).
-    model: str = "fake"
+    model: Trimmed = "fake"
     # How many numbers in each embedding. Must match the model.
     dimensions: int = 1536
     # Texts sent per API call. Bigger means fewer calls but more memory.
     batch_size: int = 100
 
     # Leave empty to reuse the LLM section's values (same provider only).
-    api_key: str = ""
-    base_url: str = ""
-    azure_endpoint: str = ""
+    api_key: Trimmed = ""
+    base_url: Trimmed = ""
+    azure_endpoint: Trimmed = ""
     azure_api_version: str = ""
+
+
+def _strip_text(value: object) -> object:
+    """Remove spaces and line breaks from both ends of a text value; leave anything else alone."""
+    return value.strip() if isinstance(value, str) else value
 
 
 class AuthSettings(BaseModel):
@@ -271,7 +289,9 @@ class AuthSettings(BaseModel):
     """
 
     mode: Literal["api_key", "dev"] = "api_key"
-    api_keys: dict[str, SecretStr] = Field(default_factory=dict)
+    api_keys: dict[str, Annotated[SecretStr, BeforeValidator(_strip_text)]] = Field(
+        default_factory=dict
+    )
 
 
 # Root settings
