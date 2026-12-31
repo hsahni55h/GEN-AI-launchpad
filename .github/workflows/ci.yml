@@ -50,3 +50,18 @@ jobs:
       - uses: actions/checkout@v7
       - name: Build the Docker image
         run: docker build -t genai-template .
+
+      # Start the image with the offline demo settings (fake LLM, SQLite),
+      # create the tables, and check that the API answers.
+      - name: Run the image and call the health endpoint
+        run: |
+          docker run -d --name api -p 8000:8000 \
+            -e ENV=dev -e AUTH__MODE=dev -e LLM__PROVIDER=test \
+            -e DATABASE__URL=sqlite+aiosqlite:////app/data/app.db \
+            genai-template sh -c "alembic upgrade head && exec gunicorn 'genai_template.main:create_app()' --worker-class uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000"
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:8000/api/v1/health && exit 0
+            sleep 2
+          done
+          docker logs api
+          exit 1
