@@ -35,8 +35,8 @@ async def search_knowledge_base(
             it is held to VECTOR_STORE__SEARCH_TOP_K.
 
     Returns:
-        The results as numbered lines with scores, or a short message when
-        nothing was found.
+        The results as numbered lines with their score and source, or a
+        short message when nothing was found.
     """
     top_k = clamp_top_k(top_k, get_settings().vector_store.search_top_k)
     logger.info(
@@ -53,8 +53,11 @@ async def search_knowledge_base(
     if not results:
         return "No relevant documents found in the knowledge base."
 
+    # Include the source name so the LLM can cite the real document.
     formatted_parts: list[str] = []
     for i, result in enumerate(results, 1):
-        formatted_parts.append(f"[{i}] (score: {result.score:.3f}) {result.content}")
+        source = result.metadata.get("source")
+        label = f" (source: {source})" if source else ""
+        formatted_parts.append(f"[{i}] (score: {result.score:.3f}){label} {result.content}")
 
     return "\n\n".join(formatted_parts)
