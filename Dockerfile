@@ -12,7 +12,7 @@
 # `alembic upgrade head` works from /app, exactly as on your laptop.
 
 # Build stage: install dependencies
-FROM python:3.12-slim AS builder
+FROM python:3.15-slim AS builder
 
 # uv, pinned so builds are repeatable. Update the tag on purpose.
 COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /usr/local/bin/uv
@@ -37,7 +37,7 @@ COPY prompts/ ./prompts/
 RUN uv sync --frozen --no-dev
 
 # Runtime stage: minimal image
-FROM python:3.12-slim AS runtime
+FROM python:3.15-slim AS runtime
 
 # Run as a normal user, not root. /app/data is the one folder it may write to
 # (for example a SQLite file: DATABASE_URL=sqlite+aiosqlite:////app/data/app.db).
