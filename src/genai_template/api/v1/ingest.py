@@ -4,7 +4,7 @@ These endpoints give you a REST interface to the RAG ingestion pipeline:
 
   POST   /ingest               — Ingest text into the knowledge base
   DELETE /ingest/{source}      — Remove all chunks for a document source
-  GET    /ingest/sources        — List all ingested sources (in-memory, this session)
+  GET    /ingest/sources        — List the sources in the knowledge base
 
 There is deliberately no "ingest a file from a path on the server" endpoint.
 Letting a caller name a server path means they could read any file the server
@@ -220,12 +220,10 @@ async def list_sources(
     request_id: RequestId,
     service: IngestionService = Depends(get_ingestion_service),
 ) -> ListSourcesResponse:
-    """List all document sources ingested in this session.
+    """List the sources of all documents in the knowledge base, sorted.
 
-    Returns the source identifiers of documents currently in the knowledge
-    base (as tracked by this process).  Note: this list is in-memory and
-    resets when the server restarts.  For persistent tracking, extend
-    IngestionService to record sources in the database.
+    The list comes from the vector store itself. With the default in_memory
+    store it is empty again after a restart, like the documents.
     """
-    sources = service.list_sources()
+    sources = await service.list_sources()
     return ListSourcesResponse(sources=sources, count=len(sources))

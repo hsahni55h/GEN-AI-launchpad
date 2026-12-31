@@ -19,7 +19,7 @@ HOW TO BUILD IT
 3. Set AZURE_SEARCH_ENDPOINT, AZURE_SEARCH_API_KEY and a real embedding model
    (e.g. EMBEDDING__MODEL=azure:<deployment>; the fake one gives all-zero
    vectors, which a vector search cannot rank).
-4. Fill in the three methods below. Each one has the Azure calls to make.
+4. Fill in the methods below. Each one has the Azure calls to make.
    Ingestion already puts each chunk's vector in document["embedding"].
    search() only gets the query text, so it must embed the query itself: give
    this class an EmbeddingService and pass it in from containers.py.
@@ -27,12 +27,13 @@ HOW TO BUILD IT
 6. Check it with the same steps as tests/unit/test_vector_store.py.
 
 Any other store (Qdrant, pgvector, Pinecone, ...) is built the same way: a
-class with these three async methods (see vectorstore/base.py), plus one
+class with these async methods (see vectorstore/base.py), plus one
 branch in _build_vector_store() in containers.py.
 """
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import TYPE_CHECKING
 
 from genai_template.vectorstore.base import SearchResult
@@ -106,5 +107,31 @@ class AzureAISearchStore:
         """Remove chunks by id. Not built yet.
 
         What to do: `await self._client.delete_documents([{"id": i} for i in ids])`.
+        """
+        raise NotImplementedError(NOT_BUILT_MESSAGE)
+
+    async def delete_by_source(self, source: str, *, keep_ids: Collection[str] = ()) -> int:
+        """Remove every chunk of one source (except keep_ids). Not built yet.
+
+        What to do: find the ids with a filter on the "source" field, then
+        delete them (escape a ' in the source by doubling it):
+
+            found = await self._client.search(
+                search_text="*", filter=f"source eq '{source}'", select=["id"]
+            )
+            ids = [doc["id"] async for doc in found if doc["id"] not in keep_ids]
+            if ids:
+                await self._client.delete_documents([{"id": i} for i in ids])
+            return len(ids)
+        """
+        raise NotImplementedError(NOT_BUILT_MESSAGE)
+
+    async def list_sources(self) -> list[str]:
+        """Return the distinct sources in the index. Not built yet.
+
+        What to do: ask for a facet on "source" (mark the field facetable):
+
+            found = await self._client.search(search_text="*", facets=["source,count:1000"], top=0)
+            return sorted(f["value"] for f in (await found.get_facets())["source"])
         """
         raise NotImplementedError(NOT_BUILT_MESSAGE)

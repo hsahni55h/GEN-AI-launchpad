@@ -163,7 +163,7 @@ def _build_vector_store(settings: VectorStoreSettings) -> VectorStore:
       qdrant       — not built yet. Raises NotImplementedError.
 
     To add a new store:
-    1. Write a class with the three methods of the VectorStore protocol
+    1. Write a class with the methods of the VectorStore protocol
        (vectorstore/base.py) in vectorstore/<your_store>.py
     2. Add its name to VectorStoreSettings.provider in settings.py
     3. Add a branch for it here
@@ -367,8 +367,8 @@ class ApplicationContainer(containers.DeclarativeContainer):
     )
 
     # RAG ingestion service — powers POST /ingest
-    # Singleton so the embedder client is reused and the in-memory source
-    # index persists across requests within the same process.
+    # Singleton so the embedder client is reused across requests. It keeps no
+    # state of its own: which chunks belong to a source lives in the store.
     ingestion_service = providers.Singleton(
         IngestionService,
         vector_store=vector_store,

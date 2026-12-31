@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import os
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection
 from pathlib import Path
 
 import pytest
@@ -72,6 +72,19 @@ class FakeVectorStore:
         """Remove documents from memory."""
         for doc_id in ids:
             self._documents.pop(doc_id, None)
+
+    async def delete_by_source(self, source: str, *, keep_ids: Collection[str] = ()) -> int:
+        """Remove the documents of one source, except keep_ids."""
+        doomed = [
+            i for i, d in self._documents.items() if d.get("source") == source and i not in keep_ids
+        ]
+        for doc_id in doomed:
+            del self._documents[doc_id]
+        return len(doomed)
+
+    async def list_sources(self) -> list[str]:
+        """Return the distinct sources stored."""
+        return sorted({str(d["source"]) for d in self._documents.values() if "source" in d})
 
 
 # ─── Fixtures ────────────────────────────────────────────────────────────────
