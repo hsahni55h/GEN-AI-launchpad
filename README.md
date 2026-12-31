@@ -717,8 +717,15 @@ make help          # Show all commands
 # Build
 docker build -t genai-template .
 
-# Run
+# Create the database tables, then run
+docker run --rm --env-file .env genai-template alembic upgrade head
 docker run -p 8000:8000 --env-file .env genai-template
+```
+
+Or run the API with Postgres and Redis in one go (migrations run on start):
+
+```bash
+docker compose --profile full up -d --build
 ```
 
 ### Infrastructure Requirements
