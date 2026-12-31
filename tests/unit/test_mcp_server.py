@@ -197,6 +197,25 @@ async def test_search_uses_the_configured_vector_store(monkeypatch: pytest.Monke
     assert "No relevant documents" in str(result)
 
 
+@pytest.mark.asyncio
+async def test_search_top_k_is_held_to_the_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A client asking for 10000 results gets at most VECTOR_STORE__SEARCH_TOP_K (bug 51)."""
+    seen: list[int] = []
+
+    async def fake_search(self: Any, query: str, top_k: int = 5, **kwargs: Any) -> list[Any]:
+        seen.append(top_k)
+        return []
+
+    monkeypatch.setattr(
+        "genai_template.vectorstore.in_memory.InMemoryVectorStore.search", fake_search
+    )
+    server = _build_server(monkeypatch, "alice")
+
+    await server.call_tool("search_knowledge_base", {"query": "refunds", "top_k": 10_000})
+
+    assert seen == [20]
+
+
 # ─── Built from the app's container (bug 36) ──────────────────────────────────
 
 

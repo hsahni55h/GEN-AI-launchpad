@@ -110,6 +110,7 @@ from typing import TYPE_CHECKING, Any
 
 from genai_template.observability.logging import get_logger, setup_logging
 from genai_template.settings import DEV_MODE_ALLOWED_ENVS, get_settings
+from genai_template.vectorstore.base import clamp_top_k
 
 if TYPE_CHECKING:
     from genai_template.containers import ApplicationContainer
@@ -298,7 +299,8 @@ def _register_tools(mcp: Any, settings: Settings, container: ApplicationContaine
         Args:
             query: The search query.  Can be a natural-language question or
                 keywords.
-            top_k: Maximum number of results to return (1-20).  Defaults to 5.
+            top_k: Maximum number of results to return.  Defaults to 5 and
+                is held to VECTOR_STORE__SEARCH_TOP_K (20 by default).
 
         Returns:
             Formatted search results with relevance scores, or a message
@@ -308,7 +310,8 @@ def _register_tools(mcp: Any, settings: Settings, container: ApplicationContaine
 
         try:
             store = container.vector_store()
-            results = await store.search(query=query, top_k=min(top_k, 20))
+            limit = settings.vector_store.search_top_k
+            results = await store.search(query=query, top_k=clamp_top_k(top_k, limit))
 
             if not results:
                 return "No relevant documents found in the knowledge base."

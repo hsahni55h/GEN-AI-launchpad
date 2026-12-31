@@ -182,8 +182,9 @@ class VectorStoreSettings(BaseModel):
     provider: Literal["in_memory", "azure_search", "qdrant"] = "in_memory"
     # Name of the search index.
     index_name: str = "knowledge-base"
-    # How many search results to hand to the agent.
-    search_top_k: int = 5
+    # The most results one search can return. The AI picks how many it wants
+    # (5 by default) and is held to this limit, so it can't fill the prompt.
+    search_top_k: int = Field(default=20, ge=1)
     # Use Azure's extra "semantic ranker" to re-order results.
     use_semantic_ranker: bool = True
 
