@@ -206,6 +206,10 @@ uv sync --all-extras
 cp .env.example .env
 ```
 
+Just want to try it first? Run `make demo`. It starts the API with no API key
+and nothing else to install (fake AI, SQLite file, in-memory stores), so you
+can skip the rest of these steps.
+
 `.env.example` lists every setting with a short explanation. The copy is already
 set up for your laptop (`ENV=dev`, no API key needed to call the API). Open `.env`
 and fill in your credentials. At minimum you need one of:
@@ -242,7 +246,7 @@ The API is now live at **http://localhost:8000**
 
 Browse the auto-generated API docs at **http://localhost:8000/docs**
 
-View LLM traces at **http://localhost:6006**
+View LLM traces at **http://localhost:6006** (set `PHOENIX__ENABLED=true` in `.env` first; tracing is off by default)
 
 ---
 
@@ -664,6 +668,7 @@ container.redis_client.override(providers.Object(fakeredis.FakeRedis()))
 ```bash
 make install       # Install all dependencies
 make run           # Start dev server with hot reload (http://localhost:8000)
+make demo          # Run the API with no keys or services (fake AI, SQLite)
 make test          # Run tests with coverage
 make lint          # Check code with ruff
 make fmt           # Auto-format code (ruff)
