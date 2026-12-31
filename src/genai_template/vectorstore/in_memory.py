@@ -22,6 +22,11 @@ similarity.  It tokenises both the query and each stored document into
 lowercase words, then scores each document by how many query terms appear
 in it, weighted by inverse document frequency (rarer terms score higher).
 
+The store keeps a running count of how many documents contain each word
+(the "document frequency"). It is updated on every add and delete, so a
+search only looks up the counts for its own words instead of scanning every
+stored document again.
+
 This means:
   ✓  Exact keyword matches work well
   ✓  Common words (the, is, a) are down-weighted automatically
@@ -46,6 +51,7 @@ from __future__ import annotations
 import math
 import re
 import uuid
+from collections import Counter
 from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
@@ -82,6 +88,9 @@ class InMemoryVectorStore:
 
     def __init__(self) -> None:
         self._documents: dict[str, _StoredDocument] = {}
+        # How many stored documents contain each word. Kept up to date on
+        # every add and delete, so search doesn't recount the whole corpus.
+        self._doc_freq: Counter[str] = Counter()
         logger.info("InMemoryVectorStore initialised (development mode — data not persisted)")
 
     # ─── VectorStore Protocol ────────────────────────────────────────────────
@@ -123,9 +132,9 @@ class InMemoryVectorStore:
         if not candidates:
             return []
 
-        # Compute IDF weights from the full corpus (not just filtered candidates)
-        # so scores are comparable across queries
-        idf = _compute_idf(query_terms, list(self._documents.values()))
+        # IDF uses the whole corpus (not just the filtered candidates) so
+        # scores are comparable across queries
+        idf = _compute_idf(query_terms, self._doc_freq, len(self._documents))
 
         # Score each candidate
         scored: list[tuple[float, _StoredDocument]] = []
@@ -185,12 +194,16 @@ class InMemoryVectorStore:
             # this store doesn't use it, and it would bloat every search result.
             metadata = {k: v for k, v in doc.items() if k not in ("id", "content", "embedding")}
 
-            self._documents[doc_id] = _StoredDocument(
+            # Replacing a document with the same id: forget its old words first.
+            self._forget(doc_id)
+            stored = _StoredDocument(
                 id=doc_id,
                 content=content,
                 metadata=metadata,
                 terms=_tokenise(content),
             )
+            self._documents[doc_id] = stored
+            self._doc_freq.update(set(stored.terms))
             ids.append(doc_id)
 
         logger.debug("Upserted documents", count=len(documents), total_stored=len(self._documents))
@@ -206,8 +219,7 @@ class InMemoryVectorStore:
         """
         removed = 0
         for doc_id in ids:
-            if doc_id in self._documents:
-                del self._documents[doc_id]
+            if self._forget(doc_id):
                 removed += 1
         logger.debug("Deleted documents", requested=len(ids), removed=removed)
 
@@ -227,7 +239,7 @@ class InMemoryVectorStore:
             if doc.metadata.get("source") == source and doc_id not in keep_ids
         ]
         for doc_id in doomed:
-            del self._documents[doc_id]
+            self._forget(doc_id)
         logger.debug("Deleted documents by source", source=source, removed=len(doomed))
         return len(doomed)
 
@@ -248,7 +260,20 @@ class InMemoryVectorStore:
     def clear(self) -> None:
         """Remove all documents.  Useful in tests for isolation between cases."""
         self._documents.clear()
+        self._doc_freq.clear()
         logger.debug("InMemoryVectorStore cleared")
+
+    def _forget(self, doc_id: str) -> bool:
+        """Remove one document and its word counts. Returns False if it wasn't stored."""
+        doc = self._documents.pop(doc_id, None)
+        if doc is None:
+            return False
+        self._doc_freq.subtract(set(doc.terms))
+        # Drop words no document contains any more, so the counter can't grow forever.
+        for term in set(doc.terms):
+            if self._doc_freq[term] <= 0:
+                del self._doc_freq[term]
+        return True
 
 
 # ─── Scoring Helpers ─────────────────────────────────────────────────────────
@@ -257,27 +282,27 @@ def _tokenise(text: str) -> list[str]:
     return re.findall(r"[a-z0-9]+", text.lower())
 
 
-def _compute_idf(query_terms: list[str], documents: list[_StoredDocument]) -> dict[str, float]:
+def _compute_idf(
+    query_terms: list[str], doc_freq: Counter[str], total_docs: int
+) -> dict[str, float]:
     """Compute inverse document frequency for each query term.
 
-    IDF = log(total_docs / (1 + docs_containing_term))
+    IDF = log((total_docs + 1) / (docs_containing_term + 1)) + 1
     Terms that appear in many documents get a low IDF weight (they're not
-    discriminating).  Rare terms get a high weight.
+    discriminating).  Rare terms get a high weight.  The +1s keep the result
+    finite and above zero.
 
     Args:
         query_terms: Tokenised query terms to compute IDF weights for.
-        documents: The full corpus of stored documents to compute frequencies
-            against.
+        doc_freq: How many stored documents contain each term.
+        total_docs: How many documents are stored in total.
 
     Returns:
         Mapping of each query term to its IDF weight.
     """
-    n = len(documents)
-    idf: dict[str, float] = {}
-    for term in set(query_terms):
-        doc_freq = sum(1 for doc in documents if term in doc.terms)
-        idf[term] = math.log((n + 1) / (doc_freq + 1)) + 1.0  # +1 smoothing
-    return idf
+    return {
+        term: math.log((total_docs + 1) / (doc_freq[term] + 1)) + 1.0 for term in set(query_terms)
+    }
 
 
 def _tfidf_score(
