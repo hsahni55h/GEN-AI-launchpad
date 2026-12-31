@@ -20,6 +20,7 @@ from genai_template.agents.base import AgentDeps, TextOutput, output_text
 from genai_template.agents.qa_agent import QAAnswer, create_qa_agent
 from genai_template.agents.tools.retrieval import search_knowledge_base
 from genai_template.prompts.yaml_store import YamlPromptStore
+from genai_template.vectorstore.base import SearchResult
 
 
 @pytest.fixture
@@ -101,3 +102,26 @@ async def test_search_tool_holds_top_k_to_the_limit(
     await search_knowledge_base(ctx, "refunds", top_k=asked)
 
     assert seen == [used]
+
+
+@pytest.mark.asyncio
+async def test_search_tool_names_the_source_of_each_result(
+    agent_deps: AgentDeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The LLM sees each chunk's source, so its citations can name the real document."""
+
+    async def search(query: str, top_k: int = 5, **kwargs: object) -> list[SearchResult]:
+        return [
+            SearchResult(
+                id="1", content="27 days off.", score=0.5, metadata={"source": "policy.txt"}
+            ),
+            SearchResult(id="2", content="No source here.", score=0.2, metadata={}),
+        ]
+
+    monkeypatch.setattr(agent_deps.vector_store, "search", search)
+    ctx = SimpleNamespace(deps=agent_deps)
+
+    text = await search_knowledge_base(ctx, "holiday")
+
+    assert "[1] (score: 0.500) (source: policy.txt) 27 days off." in text
+    assert "[2] (score: 0.200) No source here." in text

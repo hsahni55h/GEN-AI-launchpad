@@ -14,8 +14,10 @@ run:  ## Run the development server with hot reload
 #   fake AI (answers with placeholder text), in-memory document store,
 #   a SQLite file (demo.db) instead of Postgres, an in-app Redis stand-in,
 #   no tracing, and dev login (every request is the user "dev-user").
+#   For a real AI, set the model first, e.g.:
+#     LLM__MODEL=openai:gpt-4o-mini LLM__API_KEY=sk-... make demo
 DEMO_ENV = ENV=dev AUTH__MODE=dev \
-	LLM__MODEL=test \
+	LLM__MODEL=$${LLM__MODEL:-test} \
 	VECTOR_STORE__PROVIDER=in_memory EMBEDDING__MODEL=fake \
 	DATABASE__URL=sqlite+aiosqlite:///./demo.db DATABASE__ECHO=false \
 	REDIS__URL=memory:// \

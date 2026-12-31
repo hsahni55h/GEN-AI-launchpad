@@ -22,6 +22,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from pydantic import BaseModel
 from pydantic_ai import Agent
+from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.test import TestModel
 from tests.conftest import FakeVectorStore
 
@@ -162,8 +163,38 @@ class TestCreateRouterAgent:
         # TestModel returns synthetic data matching the IntentClassification schema
         result = await router.run("What is the refund policy?")
         assert isinstance(result.output, IntentClassification)
-        # TestModel fills string fields with "a" and float fields with 0.0 by default
-        assert result.output.delegate_to is not None
+        # With the fake LLM the router always picks the first registered agent.
+        assert result.output.delegate_to == "qa"
+
+    @pytest.mark.asyncio
+    async def test_fake_llm_inside_a_wrapper_still_picks_a_registered_agent(self) -> None:
+        """build_model("test") wraps TestModel in ReliableModel; routing must still work."""
+        from genai_template.llm.factory import build_model
+        from genai_template.settings import LLMSettings
+
+        router = create_router_agent(
+            build_model(LLMSettings(model="test")), {"billing": "Invoices", "qa": "Questions"}
+        )
+        result = await router.run("Where is my invoice?")
+        assert result.output.delegate_to == "billing"
+
+    @pytest.mark.asyncio
+    async def test_real_models_are_not_replaced(self) -> None:
+        """Only the fake LLM gets the fake router; any other model is used as given."""
+        from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+        def route(messages: list[Any], info: AgentInfo) -> ModelResponse:
+            decision = {
+                "intent": "b",
+                "delegate_to": "billing",
+                "confidence": 1.0,
+                "reasoning": "r",
+            }
+            return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, decision)])
+
+        router = create_router_agent(FunctionModel(route), {"qa": "Questions"})
+        result = await router.run("Invoice?")
+        assert result.output.delegate_to == "billing"
 
 
 # ─── AgentOrchestrator Tests ─────────────────────────────────────────────────

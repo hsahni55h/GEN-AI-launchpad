@@ -116,6 +116,8 @@ convention = "google"
 # Test names already say what they check, so tests don't need a docstring on
 # every function and class. Docstrings they do have must still be well-formed.
 "tests/**" = ["D1"]
+# Demo scripts print a conversation to the terminal, so print() is the point.
+"examples/**" = ["T201"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["genai_template"]
