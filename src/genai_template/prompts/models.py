@@ -1,4 +1,8 @@
-"""Pydantic models for the prompt store."""
+"""The data shapes for a prompt: PromptTemplate and its PromptMetadata.
+
+These match the fields of a prompt YAML file (name, version, template,
+model_hints, metadata), so every store returns the same shape.
+"""
 
 from __future__ import annotations
 
@@ -8,7 +12,7 @@ from pydantic import BaseModel, Field
 
 
 class PromptMetadata(BaseModel):
-    """Metadata about a prompt template."""
+    """Optional notes about a prompt: who wrote it, what it is for, tags."""
 
     author: str = ""
     description: str = ""
@@ -17,13 +21,16 @@ class PromptMetadata(BaseModel):
 
 
 class PromptTemplate(BaseModel):
-    """One prompt, as loaded from YAML or the database.
+    """One version of one prompt, as loaded from a YAML file or the database.
 
-    `template` is the actual prompt text, with {{ jinja }} placeholders still
-    unfilled — CompositePromptStore.render() is what fills them in.
-    `model_hints` are suggested LLM settings (temperature, max_tokens) that came
-    with this prompt; nothing enforces them, they're just carried along for
-    whoever builds the agent to use if they want.
+    Attributes:
+        name: The prompt's name, e.g. "system/qa_agent".
+        version: The version label, e.g. "v1".
+        template: The prompt text with {{ placeholders }} not yet filled in.
+        model_hints: Suggested LLM settings such as temperature. Nothing
+            applies them automatically; use them when building an agent if
+            you want.
+        metadata: Author, description and tags.
     """
 
     name: str

@@ -1,15 +1,15 @@
-"""Reads prompts straight from the YAML files in the top-level prompts/ folder.
+"""Read prompts from the YAML files in the top-level prompts/ folder.
 
-On startup, every *.yaml file under prompts/ gets read into memory once, so
-looking up a prompt later doesn't need to touch the disk again. If hot_reload
-is on (dev only), a background watcher notices when a file changes and
-re-reads everything automatically — so editing a prompt takes effect without
-restarting the server.
+Every *.yaml file under the folder (PROMPT_STORE__YAML_DIR) is read into
+memory once at startup, so later lookups don't touch the disk. A prompt's
+name is its "name" field, or else its path, e.g. prompts/system/qa_agent.yaml
+-> "system/qa_agent".
 
-Hot reload is a dev feature. It needs the watchdog package, which comes with
-the dev dependencies (`uv sync`). Without it the store works the same; it just
-doesn't notice file changes. The app calls close() on shutdown to stop the
-watcher.
+With PROMPT_STORE__HOT_RELOAD=true (for development), a background watcher
+re-reads the files when one changes, so edits work without a restart. This
+needs the watchdog package, which comes with the dev dependencies (`uv sync`);
+without it the store still works but doesn't notice changes. The app calls
+close() on shutdown to stop the watcher.
 """
 
 from __future__ import annotations
@@ -32,13 +32,15 @@ logger = get_logger(__name__)
 
 
 class YamlPromptStore:
-    """Loads every prompt YAML file into memory and serves them from there."""
+    """Load every prompt YAML file into memory and serve prompts from there."""
 
     def __init__(self, prompts_dir: str | Path, hot_reload: bool = False) -> None:
+        """Load all prompt files now, and start the file watcher if hot_reload is on."""
         self._prompts_dir = Path(prompts_dir)
         self._templates: dict[str, dict[str, PromptTemplate]] = {}  # name -> {version -> template}
+        # The watcher reloads on its own thread while requests read the prompts.
         self._lock = threading.Lock()
-        # The file watcher thread, only while hot reload is running.
+        # Set only while hot reload is running.
         self._observer: BaseObserver | None = None
 
         self._load_all()
@@ -47,7 +49,7 @@ class YamlPromptStore:
             self._start_watcher()
 
     def _load_all(self) -> None:
-        """Scan the prompts directory and load all YAML files."""
+        """Read every YAML file in the folder. A file that fails to load is logged and skipped."""
         templates: dict[str, dict[str, PromptTemplate]] = {}
         if not self._prompts_dir.exists():
             logger.warning("Prompts directory not found", path=str(self._prompts_dir))
@@ -72,8 +74,8 @@ class YamlPromptStore:
         with open(path) as f:
             data: dict[str, Any] = yaml.safe_load(f) or {}
 
-        # If the YAML file doesn't set its own "name", fall back to its file path,
-        # e.g. prompts/system/qa_agent.yaml -> "system/qa_agent"
+        # Without a "name" field, the path is the name:
+        # prompts/system/qa_agent.yaml -> "system/qa_agent" (Windows backslashes become "/").
         rel = path.relative_to(self._prompts_dir).with_suffix("")
         name = str(rel).replace("\\", "/")
 
@@ -86,7 +88,7 @@ class YamlPromptStore:
         )
 
     def _start_watcher(self) -> None:
-        """Watch the prompts folder for file changes and reload everything when one happens."""
+        """Start a background watcher that reloads all files when any file in the folder changes."""
         try:
             from watchdog.events import FileSystemEventHandler
             from watchdog.observers import Observer
@@ -94,7 +96,10 @@ class YamlPromptStore:
             store = self
 
             class _Handler(FileSystemEventHandler):
+                """Reload every prompt file on any change in the folder."""
+
                 def on_any_event(self, event: object) -> None:
+                    """Reload all prompts."""
                     logger.debug("Prompt file changed, reloading")
                     store._load_all()
 
@@ -119,19 +124,10 @@ class YamlPromptStore:
             logger.info("Prompt hot-reload watcher stopped")
 
     async def get(self, name: str, version: str | None = None) -> PromptTemplate:
-        """Look up a prompt by name; if no version is given, return the newest one.
-
-        Args:
-            name: Name of the prompt to look up.
-            version: Optional specific version to return. Default: None (the
-                newest version).
-
-        Returns:
-            The matching PromptTemplate.
+        """Return a prompt by name; version=None means the newest version.
 
         Raises:
-            PromptNotFoundError: If no template exists for the given name (or
-                name/version combination).
+            PromptNotFoundError: If there is no prompt with this name and version.
         """
         with self._lock:
             versions = self._templates.get(name)
@@ -146,39 +142,17 @@ class YamlPromptStore:
 
                 raise PromptNotFoundError(f"Prompt {name} version {version} not found")
             return template
-        # "Newest" = highest version in natural order, so v10 beats v9
-        # (see version_sort_key in prompts/store.py)
+        # Natural order, so v10 counts as newer than v9.
         latest_key = max(versions, key=version_sort_key)
         return versions[latest_key]
 
     async def list_versions(self, name: str) -> list[str]:
-        """List all versions available for a prompt.
-
-        Args:
-            name: Name of the prompt to look up.
-
-        Returns:
-            List of available version strings, oldest first (v9 before v10).
-        """
+        """Return the versions of a prompt, oldest first (v9 before v10)."""
         with self._lock:
             versions = self._templates.get(name, {})
         return sorted(versions, key=version_sort_key)
 
     async def render(self, name: str, version: str | None = None, **variables: object) -> str:
-        """Look up a prompt, then fill in its {{ jinja }} placeholders with the given variables.
-
-        Args:
-            name: Name of the prompt to look up.
-            version: Optional specific version to use. Default: None (the
-                newest version).
-            **variables: Values to substitute into the prompt's Jinja2
-                placeholders.
-
-        Returns:
-            The rendered prompt text.
-
-        Rendering runs in a sandbox (see prompts/rendering.py), so a template
-        cannot run code on the server, and a missing variable is an error.
-        """
+        """Look up a prompt and fill in its {{ placeholders }} safely (see rendering.py)."""
         template = await self.get(name, version)
         return render_prompt(template.template, **variables)
