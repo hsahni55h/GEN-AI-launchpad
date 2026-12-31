@@ -29,7 +29,7 @@ pre-commit:  ## Run pre-commit hooks on all files
 
 # ─── Database ──────────────────────────────────────────────────────────────────
 
-migrate:  ## Run alembic migrations
+migrate:  ## Create/update the database tables (uses DATABASE_URL)
 	uv run alembic upgrade head
 
 migration:  ## Create a new alembic migration (usage: make migration msg="add users table")
