@@ -128,6 +128,12 @@ def build_provider(
             return OpenAIProvider(base_url=base_url, api_key=api_key or None)
 
         if api_key:
+            if provider_name in ("google-vertex", "vertexai"):
+                # Vertex and the Gemini API share one provider class; without
+                # vertexai=True the key would quietly go to the Gemini API.
+                from pydantic_ai.providers.google import GoogleProvider
+
+                return GoogleProvider(api_key=api_key, vertexai=True)
             return infer_provider_class(provider_name)(api_key=api_key)  # type: ignore[call-arg]
         return infer_provider(provider_name)
 

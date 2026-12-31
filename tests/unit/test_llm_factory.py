@@ -69,6 +69,17 @@ def test_model_string_picks_the_right_provider(
     assert model.model_name == model_name
 
 
+@pytest.mark.parametrize(
+    ("model_string", "vertex"),
+    [("google-vertex:gemini-2.5-flash", True), ("google-gla:gemini-2.5-flash", False)],
+)
+def test_google_key_goes_to_vertex_only_for_google_vertex(model_string: str, vertex: bool) -> None:
+    """Both share GoogleProvider; a key must not switch a Vertex model to the Gemini API."""
+    model = build_model(LLMSettings(model=model_string, api_key="key"))
+    assert isinstance(model, GoogleModel)
+    assert model.client._api_client.vertexai is vertex
+
+
 def test_openai_uses_the_real_openai_api_and_the_given_key() -> None:
     model = build_model(LLMSettings(model="openai:gpt-4o", api_key="sk-test"))
     assert isinstance(model, OpenAIChatModel)
