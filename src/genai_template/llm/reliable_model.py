@@ -1,29 +1,11 @@
-"""ReliableModel: retries, a timeout and clear errors for every LLM call.
+"""ReliableModel: adds a timeout, retries and clear errors to every LLM call.
 
-build_model() (llm/factory.py) wraps the real model in a ReliableModel, so
-every agent gets this for free: the QA agent, the router and any agent you
-add. Nothing else in the app needs its own try/except or retry loop.
-
-For each request to the model it:
-
-1. Stops waiting after LLM__TIMEOUT seconds.
-2. Retries failures that might go away (timeouts, connection errors, HTTP
-   429 and 5xx) up to LLM__MAX_RETRIES times, waiting a bit longer each time
-   (see llm/retry.py). Other errors, such as a bad API key, fail at once.
-3. Turns what still fails into the app's own errors (see llm/errors.py), so
-   the API answers 429, 502 or 504 instead of a generic 500.
-
-It also sends LLM__TEMPERATURE and LLM__MAX_TOKENS with every request, as
-default model settings (an agent or a single run can still override them).
-
-Streaming: only opening the stream is retried. Once the first piece of the
-answer has arrived, a failure is not retried (the client already has part of
-the answer); it is only translated, so the stream ends with an error event.
-
-Usage (normally done for you by build_model):
-
-    model = ReliableModel(OpenAIChatModel("gpt-4o"), timeout=60, max_retries=3)
-    agent = Agent(model, ...)
+build_model() (factory.py) wraps the real model in it, so every agent gets
+this for free and needs no try/except of its own. Each call stops after
+LLM__TIMEOUT seconds, temporary failures are retried up to LLM__MAX_RETRIES
+times (retry.py), and what still fails becomes an app error (errors.py), so
+the API answers 429, 502 or 504 instead of a generic 500. It also sends
+LLM__TEMPERATURE and LLM__MAX_TOKENS as defaults that an agent may override.
 """
 
 from __future__ import annotations
@@ -49,7 +31,12 @@ T = TypeVar("T")
 
 
 class ReliableModel(WrapperModel):
-    """A model that adds a timeout, retries and error translation to another model."""
+    """Wrap another model and add a timeout, retries and clear errors to its calls.
+
+    Example:
+        model = ReliableModel(OpenAIChatModel("gpt-4o"), timeout=60, max_retries=3)
+        agent = Agent(model)
+    """
 
     def __init__(
         self,
@@ -60,7 +47,7 @@ class ReliableModel(WrapperModel):
         default_settings: ModelSettings | None = None,
         retry_base_delay: float = 0.5,
     ) -> None:
-        """Wrap `wrapped`.
+        """Keep the real model and the timeout and retry settings.
 
         Args:
             wrapped: The real model (OpenAI, Anthropic, TestModel, ...).
@@ -68,8 +55,8 @@ class ReliableModel(WrapperModel):
             max_retries: Extra tries after a temporary failure (LLM__MAX_RETRIES).
             default_settings: Model settings sent with every request, e.g.
                 {"temperature": 0.1, "max_tokens": 4096}.
-            retry_base_delay: Seconds before the first retry (doubles each
-                time). Tests use 0.
+            retry_base_delay: Seconds before the first retry; it doubles each
+                time. Tests use 0.
         """
         super().__init__(wrapped)
         self.timeout = timeout
@@ -79,7 +66,7 @@ class ReliableModel(WrapperModel):
 
     @property
     def settings(self) -> ModelSettings | None:
-        """Our default settings, overridden by any the wrapped model has."""
+        """Return our default settings, overridden by any the wrapped model has."""
         return merge_model_settings(self._default_settings, self.wrapped.settings)
 
     async def request(
@@ -101,7 +88,12 @@ class ReliableModel(WrapperModel):
         model_request_parameters: ModelRequestParameters,
         run_context: RunContext[Any] | None = None,
     ) -> AsyncIterator[StreamedResponse]:
-        """Stream the answer. Opening the stream is retried; the rest is not."""
+        """Stream the answer piece by piece.
+
+        Only opening the stream is retried. Once part of the answer has
+        reached the client, a failure is not retried, only turned into an app
+        error, so the stream ends with an error event.
+        """
         async with AsyncExitStack() as stack:
             stream = await self._call(
                 lambda: stack.enter_async_context(
@@ -121,7 +113,7 @@ class ReliableModel(WrapperModel):
                 raise app_error from exc
 
     async def _call(self, make_call: Callable[[], Awaitable[T]]) -> T:
-        """Run one model call with the timeout and retry policy, translating failures."""
+        """Run one model call with the timeout and retries; turn failures into app errors."""
         try:
             async for attempt in retry_policy(self.max_retries, self.retry_base_delay):
                 with attempt:

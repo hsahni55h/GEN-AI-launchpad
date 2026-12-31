@@ -12,7 +12,7 @@ writes and runs these scripts.
 | `../../../../alembic.ini` | Alembic's settings (where this folder is, log output). No database address. |
 | `env.py` | Start-up script. Uses the app's `DATABASE_URL` and the tables in `persistence/models.py`. |
 | `script.py.mako` | The template for new migration files. |
-| `versions/` | The migrations, oldest first. `0001` creates `conversations`, `messages` and `prompt_versions`. |
+| `versions/` | The migrations, oldest first. `0001` creates `conversations`, `messages` and `prompt_versions`; later ones add columns to `messages`. |
 
 ## Everyday use
 
@@ -38,6 +38,7 @@ DATABASE_URL=sqlite+aiosqlite:///./local.db make migrate
 - Always read a generated migration before committing it. Alembic's
   comparison is good but not perfect: for example, it sees a renamed column as
   "drop the old column, add a new one", which would delete that column's data.
+  Fix such cases by hand.
 - Give migrations clear names (`add users table`, `add token columns`). The
   name becomes part of the file name and shows up in `alembic history`.
 - Never edit a migration that has already run on a shared database. Other

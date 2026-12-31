@@ -1,9 +1,10 @@
-"""Reads prompts from a database table instead of a file.
+"""Read prompt overrides from a database table.
 
-This exists so someone (e.g. a product manager) can change a prompt's wording
-from an admin screen and have it take effect immediately, without an engineer
-editing a YAML file and redeploying the app. CompositePromptStore checks this
-store first, and only falls back to the YAML file if nothing's here.
+This lets someone change a prompt's wording (for example from an admin
+screen) and have it used right away, without editing a YAML file and
+redeploying. Rows live in the prompt_versions table (see
+persistence/models.py); only rows with is_active=True are used.
+CompositePromptStore asks this store first when PROMPT_STORE__DB_ENABLED=true.
 """
 
 from __future__ import annotations
@@ -24,24 +25,17 @@ logger = get_logger(__name__)
 
 
 class DbPromptStore:
-    """Postgres-backed prompt store with versioning support."""
+    """Read prompts from the prompt_versions table. Only active rows are used."""
 
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+        """Keep the factory that opens database sessions."""
         self._session_factory = session_factory
 
     async def get(self, name: str, version: str | None = None) -> PromptTemplate | None:
-        """Look up a prompt in the database.
+        """Return a prompt from the database, or None if there is no active row.
 
-        Returns None if it isn't there — that's the signal CompositePromptStore
-        uses to fall back to YAML.
-
-        Args:
-            name: Name of the prompt to look up.
-            version: Optional specific version to look up. Default: None (the
-                most recently created active version).
-
-        Returns:
-            The matching PromptTemplate, or None if no active row is found.
+        version=None means the most recently created active version. None tells
+        CompositePromptStore to use the YAML file instead.
         """
         async with self._session_factory() as session:
             stmt = select(PromptVersion).where(
@@ -68,14 +62,7 @@ class DbPromptStore:
             )
 
     async def list_versions(self, name: str) -> list[str]:
-        """List every active version of a prompt stored in the database.
-
-        Args:
-            name: Name of the prompt to look up.
-
-        Returns:
-            List of active version strings, ordered by creation time.
-        """
+        """Return the active versions of a prompt, oldest created first."""
         async with self._session_factory() as session:
             stmt = (
                 select(PromptVersion.version)
@@ -86,24 +73,11 @@ class DbPromptStore:
             return [row[0] for row in result.all()]
 
     async def render(self, name: str, version: str | None = None, **variables: object) -> str:
-        """Look up a database-stored prompt and fill in its {{ jinja }} placeholders.
-
-        Args:
-            name: Name of the prompt to look up.
-            version: Optional specific version to use. Default: None (the
-                most recently created active version).
-            **variables: Values to substitute into the prompt's Jinja2
-                placeholders.
-
-        Returns:
-            The rendered prompt text.
+        """Look up a database prompt and fill in its {{ placeholders }} safely.
 
         Raises:
-            PromptNotFoundError: If no active row exists for the given name
-                (or name/version combination).
-
-        Rendering runs in a sandbox (see prompts/rendering.py), so a template
-        cannot run code on the server, and a missing variable is an error.
+            PromptNotFoundError: If there is no active row for this name and
+                version.
         """
         template = await self.get(name, version)
         if not template:

@@ -1,11 +1,12 @@
-"""Optional Prometheus-style metrics (counters, histograms).
+"""A placeholder for your own app metrics (counters and timings).
 
-Placeholder for teams that need custom application metrics beyond what
-OpenTelemetry auto-instrumentation provides. Use opentelemetry.metrics SDK
-or a lightweight Prometheus client if preferred.
+Nothing here runs yet. Traces (tracing.py) already show request and LLM
+timings. If you also need numbers over time, such as requests per minute or
+tokens used, you could add counters here with the OpenTelemetry metrics API
+or a Prometheus client.
 """
 
-# TODO: Add custom counters/histograms as needed, e.g.:
+# Examples you could add:
 # - genai_chat_requests_total (counter)
 # - genai_llm_latency_seconds (histogram)
 # - genai_token_usage_total (counter, labels: model, direction)

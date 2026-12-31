@@ -102,11 +102,20 @@ select = [
     "SIM",  # flake8-simplify
     "T20",  # flake8-print
     "RUF",  # ruff-specific rules
+    "D",    # pydocstyle: every module, class and function has a well-formed docstring
 ]
 ignore = [
     "E501",   # line length handled by formatter
     "B008",   # Depends() in function defaults is the standard FastAPI DI pattern
 ]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+# Test names already say what they check, so tests don't need a docstring on
+# every function and class. Docstrings they do have must still be well-formed.
+"tests/**" = ["D1"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["genai_template"]

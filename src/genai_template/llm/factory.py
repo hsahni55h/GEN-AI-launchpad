@@ -1,51 +1,34 @@
-"""Builds the LLM ("model") that every agent talks to, from the LLM__ settings.
+"""Build the LLM that every agent talks to, from the LLM__ settings.
 
-This is the one place that decides which AI service the app uses. You pick it
-with one setting, LLM__MODEL, written as "<provider>:<model name>". This is the
-same model string pydantic-ai uses everywhere, so any provider pydantic-ai
-supports works here too. Some examples:
+What it is:
+    The one place that decides which AI service the app uses. You pick it with
+    LLM__MODEL="<provider>:<model name>", the same model string pydantic-ai
+    (the agent library we use) understands, so any provider it supports works.
+    Examples: "openai:gpt-4o", "anthropic:claude-sonnet-4-5",
+    "google-gla:gemini-2.5-flash", "groq:llama-3.3-70b-versatile",
+    "azure:gpt-4o" (the part after ":" is your deployment name). "test" is a
+    fake model that runs offline with no key (used by `make demo` and tests).
 
-    openai:gpt-4o                       OpenAI
-    azure:gpt-4o                        Azure OpenAI (the part after ":" is your
-                                        deployment name; also set LLM__AZURE_ENDPOINT)
-    anthropic:claude-sonnet-4-5         Anthropic Claude
-    google-gla:gemini-2.5-flash         Google Gemini API
-    google-vertex:gemini-2.5-flash      Google Vertex AI
-    bedrock:anthropic.claude-3-5-sonnet-20240620-v1:0    AWS Bedrock
-    groq:llama-3.3-70b-versatile        Groq
-    test                                A fake model that runs offline and needs
-                                        no key. It calls each tool once and fills
-                                        the answer with placeholder values. Used
-                                        by `make demo` and the automated tests.
+When to use it:
+    You rarely call it yourself: containers.py builds the model once at
+    startup, so a missing key stops the app at once with a clear message.
+    rag/embedder.py reuses build_provider() for the embedding model.
 
-WHERE THE KEY COMES FROM
-Put the key in LLM__API_KEY. If that is empty, each provider reads its own
-usual environment variable instead (OPENAI_API_KEY, ANTHROPIC_API_KEY,
-GOOGLE_API_KEY, AWS_* for Bedrock, ...). Note: those usual variables must be
-real environment variables; the app does not copy them out of the .env file.
+How to use it:
+    Set the settings, for example in .env:
 
-LOCAL AND SELF-HOSTED MODELS
-Any server that speaks the OpenAI API (Ollama, vLLM, LM Studio, ...) works:
-use an "openai:" model string and set LLM__BASE_URL to the server's address,
-e.g. LLM__MODEL=openai:llama3.2 and LLM__BASE_URL=http://localhost:11434/v1.
+        LLM__MODEL=openai:gpt-4o
+        LLM__API_KEY=sk-...            # empty = use OPENAI_API_KEY etc.
 
-The default install only includes the OpenAI client, which also covers Azure
-and OpenAI-compatible servers. Other providers need their extra, e.g.
-`uv sync --extra anthropic` (see pyproject.toml).
+    For a local OpenAI-compatible server (Ollama, vLLM, LM Studio):
+    LLM__MODEL=openai:llama3.2 and LLM__BASE_URL=http://localhost:11434/v1.
+    Providers other than OpenAI need their extra: `uv sync --extra anthropic`.
 
-To add a provider that needs more than a key (like Azure needs an endpoint),
-add its settings to LLMSettings and one `if` branch to build_provider() below.
-
-RELIABILITY
-The model is wrapped in a ReliableModel (llm/reliable_model.py), which adds
-the LLM__TIMEOUT, retries (LLM__MAX_RETRIES), LLM__TEMPERATURE and
-LLM__MAX_TOKENS, and turns provider failures into clear API errors.
-
-MISSING KEYS
-main.py builds the model once at startup, so a missing key or endpoint stops
-the app straight away with a message naming the setting to fix, instead of
-failing on the first chat. "test" and keyless OpenAI-compatible servers
-(LLM__BASE_URL, e.g. Ollama) need no key and start fine.
+How to change it:
+    The returned model is wrapped in ReliableModel (reliable_model.py) for
+    timeouts, retries and clear errors. To add a provider that needs more
+    than a key (like Azure needs an endpoint), add its settings to
+    LLMSettings and one `if` branch to build_provider().
 """
 
 from __future__ import annotations
@@ -78,7 +61,7 @@ EXTRA_FOR_PROVIDER: dict[str, str] = {
 
 
 class ModelConfigError(ValueError):
-    """The LLM__ / EMBEDDING__ settings can't be turned into a working model.
+    """Raised when the LLM__ or EMBEDDING__ settings can't make a working model.
 
     The message always says which setting to change or what to install.
     """
@@ -93,34 +76,36 @@ def build_provider(
     azure_api_version: str = "",
     settings_prefix: str = "LLM",
 ) -> Provider[Any]:
-    """Build the pydantic-ai Provider (the client that holds the key and address).
+    """Build the provider: the client that holds the API key and the address.
 
-    Shared by the chat model (build_model) and the embedding model
-    (rag/embedder.py), so both read keys the same way. Nothing here changes
-    os.environ: everything is passed straight to the provider.
+    Used by build_model() and by rag/embedder.py, so the chat model and the
+    embedding model read keys the same way. Nothing is written to os.environ;
+    every value is passed straight to the provider.
 
     Args:
         provider_name: The part of the model string before ":", e.g. "openai".
-        api_key: Key to use. Empty = let the provider read its usual
-            environment variable (OPENAI_API_KEY, ANTHROPIC_API_KEY, ...).
+        api_key: Key to use. Empty means the provider reads its usual
+            environment variable (OPENAI_API_KEY, ANTHROPIC_API_KEY, AWS_* for
+            Bedrock, ...). Those must be real environment variables; the app
+            does not copy them out of the .env file.
         base_url: Address of an OpenAI-compatible server. Only for "openai".
         azure_endpoint: Azure resource address. Only for "azure".
         azure_api_version: Azure API version. Only for "azure".
-        settings_prefix: "LLM" or "EMBEDDING"; only used in error messages so
-            they name the right setting.
-
-    Returns:
-        A ready Provider for the model to use.
+        settings_prefix: "LLM" or "EMBEDDING". Only used so error messages
+            name the right setting.
 
     Raises:
         ModelConfigError: A setting is missing or wrong, or the provider's
             extra is not installed. The message says how to fix it.
+
+    Example:
+        provider = build_provider("anthropic", api_key="sk-ant-...")
     """
     try:
         if provider_name == "azure":
-            # Azure OpenAI needs an endpoint and an API version as well as a key,
-            # so it gets its own branch. Empty values fall back to Azure's usual
-            # variables (AZURE_OPENAI_ENDPOINT, OPENAI_API_VERSION, AZURE_OPENAI_API_KEY).
+            # Azure OpenAI needs an endpoint and an API version as well as a key.
+            # Empty values fall back to Azure's usual variables
+            # (AZURE_OPENAI_ENDPOINT, OPENAI_API_VERSION, AZURE_OPENAI_API_KEY).
             from pydantic_ai.providers.azure import AzureProvider
 
             return AzureProvider(
@@ -172,21 +157,21 @@ def build_provider(
 
 
 def build_model(settings: LLMSettings) -> Model[Any]:
-    """Build the pydantic-ai Model that all agents use, from the LLM__ settings.
+    """Build the model all agents use, wrapped in a ReliableModel.
 
-    Called once by the dependency container (containers.py, `llm_model`),
-    at startup (see main.py). The model comes wrapped in a ReliableModel, see
-    _make_reliable().
+    containers.py calls this once at startup (`llm_model`), so every agent
+    shares one model.
 
     Args:
         settings: The LLM section of the settings (LLM__MODEL, LLM__API_KEY, ...).
 
-    Returns:
-        A ready pydantic-ai Model.
-
     Raises:
         ModelConfigError: If LLM__MODEL is malformed, a key or endpoint is
             missing, or the provider's extra is not installed.
+
+    Example:
+        model = build_model(get_settings().llm)
+        agent = Agent(model, instructions="Answer briefly.")
     """
     model_string = settings.model.strip()
 
@@ -226,7 +211,7 @@ def build_model(settings: LLMSettings) -> Model[Any]:
     except ModelConfigError:
         raise
     except UserError as exc:
-        # e.g. an unknown provider name.
+        # For example an unknown provider name.
         raise ModelConfigError(f"LLM__MODEL={settings.model!r} is not valid: {exc}") from exc
 
     logger.info(

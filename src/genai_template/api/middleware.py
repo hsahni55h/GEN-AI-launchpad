@@ -1,4 +1,11 @@
-"""Middleware — request ID injection, structlog context binding, request timing."""
+"""Give every request an ID, add it to all its log lines, and time it.
+
+Middleware is code that runs around every request. This one picks a request
+ID (the client's X-Request-ID header if safe, otherwise a new one), attaches
+it to every log line written during the request, logs how long the request
+took, and returns the ID and time in the X-Request-ID and X-Response-Time-Ms
+response headers. main.py adds it to the app.
+"""
 
 from __future__ import annotations
 
@@ -33,18 +40,18 @@ def choose_request_id(client_value: str | None) -> str:
 
 
 class RequestContextMiddleware(BaseHTTPMiddleware):
-    """Binds request_id and timing info to structlog context for every request."""
+    """Attach a request ID and timing to the logs and headers of every request."""
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        """Process a request — inject context vars and measure timing."""
+        """Set the request ID, run the request, then log and return its timing."""
         request_id = choose_request_id(request.headers.get("x-request-id"))
-        # Set here (before routing/dependencies run) so it's the ONE request ID every
-        # route, dependency, and exception handler sees for this request — deps.py's
-        # get_request_id() reads this instead of generating its own separate value.
+        # Set before any route runs, so routes, dependencies and error handlers
+        # all see this same ID (deps.get_request_id() reads it).
         request.state.request_id = request_id
         start_time = time.perf_counter()
 
-        # Bind context vars for structlog (available in all log calls within this request)
+        # Every log line written during this request gets these fields. Clear first
+        # so nothing leaks over from the previous request.
         structlog.contextvars.clear_contextvars()
         structlog.contextvars.bind_contextvars(
             request_id=request_id,
@@ -54,7 +61,6 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
 
         response = await call_next(request)
 
-        # Compute and log timing
         duration_ms = int((time.perf_counter() - start_time) * 1000)
         logger.info(
             "Request completed",
@@ -62,7 +68,7 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             duration_ms=duration_ms,
         )
 
-        # Propagate request ID in response headers
+        # The client can quote this ID when reporting a problem.
         response.headers["x-request-id"] = request_id
         response.headers["x-response-time-ms"] = str(duration_ms)
 

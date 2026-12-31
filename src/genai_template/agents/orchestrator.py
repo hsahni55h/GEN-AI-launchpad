@@ -1,36 +1,30 @@
-"""Multi-agent orchestrator — router agent + fan-out parallel execution.
+"""Multi-agent orchestrator: pick the right agent, or run several at once.
 
-This module implements the multi-agent orchestration layer on top of Pydantic AI.
-It provides two main patterns:
+What it is:
+    Two ways to use more than one agent:
+    - route(): a small "router" agent reads the message and picks ONE
+      specialist agent to answer it (for example "qa" or "billing").
+    - fan_out(): send the same message to SEVERAL agents at the same time
+      and collect every answer (for example a summary and a safety check).
+    The router has no tools and needs no AgentDeps, so routing is one quick
+    LLM call. The orchestrator keeps no state; conversations are stored by
+    OrchestrateService.
 
-Pattern 1 — Route (single winner):
-    A router agent classifies the user's intent and delegates to exactly one
-    specialist agent. Use this when intents are mutually exclusive (e.g., "is
-    this a billing question or a technical question?").
+When to use it:
+    route() when each message belongs to exactly one specialist. fan_out()
+    when you need several independent answers. With only one agent, call it
+    directly (ChatService) and skip the extra router call.
 
-Pattern 2 — Fan-out (parallel dispatch):
-    The orchestrator broadcasts the same message to multiple agents simultaneously
-    and collects all their results. Use this when you want diverse perspectives or
-    when results from multiple domains are all needed (e.g., run a safety check
-    AND a quality check in parallel).
+How to use it:
+    router = create_router_agent(model, {"qa": "Answer questions from the knowledge base"})
+    orchestrator = AgentOrchestrator(router, {"qa": qa_agent})
+    result = await orchestrator.route("What is our refund policy?", deps)
+    print(result.agent_name, result.to_text())
 
-───────────────────────────────────────────────────────────────────────────────
-HOW TO ADD A NEW SPECIALIST AGENT
-───────────────────────────────────────────────────────────────────────────────
-See the top-of-file docstring in containers.py for the full 4-step guide — that
-file owns the authoritative copy since 3 of the 4 steps are edits made there.
-
-───────────────────────────────────────────────────────────────────────────────
-DESIGN DECISIONS
-───────────────────────────────────────────────────────────────────────────────
-- The router agent has NO tools and NO AgentDeps — it only needs the user
-  message, the list of intents and a text-only copy of the conversation
-  (so it can route follow-ups like "tell me more"). This keeps latency low
-  (no DB or vector store calls during routing).
-- Specialist agents receive the full AgentDeps so they can access memory,
-  the vector store, and any other resource they need.
-- The orchestrator is intentionally stateless — all session state lives in
-  ConversationManager (via OrchestrateService), not here.
+How to change it:
+    To add a specialist agent, follow the steps in the top docstring of
+    containers.py. To use a cheaper model for routing, pass it to
+    create_router_agent() there.
 """
 
 from __future__ import annotations
@@ -55,16 +49,12 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 
-# ─── Routing Models ──────────────────────────────────────────────────────────
 class IntentClassification(BaseModel):
-    """Structured output from the router agent.
+    """The router's decision: which agent should answer, and why.
 
-    The router LLM produces this object to communicate its routing decision.
-    All fields are required so downstream code never has to guess.
-
-    Extend this model if you need extra routing metadata, e.g.:
+    All fields are required, so the LLM must always fill them in. Add fields
+    if you need more from the router, for example:
         language: str = Field(description="Detected user language (ISO 639-1)")
-        urgency: Literal["low", "medium", "high"] = "medium"
     """
 
     intent: str = Field(description="The classified intent label, e.g. 'qa', 'billing', 'support'")
@@ -86,18 +76,11 @@ class IntentClassification(BaseModel):
 
 
 class OrchestratorResult(BaseModel):
-    """Combines the routing decision with the specialist agent's response.
+    """What route() returns: the router's decision plus the specialist's answer.
 
-    Returned by AgentOrchestrator.route().  Callers can inspect routing to
-    understand why a particular agent was chosen, or just use output directly.
-
-    The `output` field is typed as Any because different specialist agents
-    return different structured types (QAAnswer, BillingResult, etc.).
-    You can cast it in the caller once you know the agent name:
-
-        result = await orchestrator.route(message, deps)
-        if result.routing.intent == "qa":
-            answer: QAAnswer = result.output  # type: ignore[assignment]
+    `output` is typed Any because each agent returns its own type (QAAnswer
+    for "qa", ...). Check `agent_name` before using its fields, or just call
+    to_text() for the reply text.
     """
 
     routing: IntentClassification = Field(description="The router's classification decision")
@@ -110,16 +93,10 @@ class OrchestratorResult(BaseModel):
 
 
 class FanOutResult(BaseModel):
-    """Holds results from a fan-out dispatch to multiple agents.
+    """What fan_out() returns: each agent's answer or error, keyed by agent name.
 
-    Returned by AgentOrchestrator.fan_out().
-
-    Results are stored in a dict keyed by agent name for easy lookup:
-        fan_result = await orchestrator.fan_out(message, deps, ["qa", "safety"])
-        qa_out = fan_result.results["qa"]
-        safety_out = fan_result.results["safety"]
-
-    Errors are captured per-agent so one failure doesn't mask other results.
+    One agent failing does not hide the others' answers: successes go in
+    `results`, failures in `errors`.
     """
 
     results: dict[str, Any] = Field(description="Successful results, keyed by agent name")
@@ -129,40 +106,30 @@ class FanOutResult(BaseModel):
     )
 
 
-# ─── Router Agent Factory ────────────────────────────────────────────────────
 def create_router_agent(
     model: Model[Any],
     agent_registry: dict[str, str],
 ) -> Agent[None, IntentClassification]:
-    """Build the router agent with a dynamic system prompt derived from the registry.
+    """Build the router agent, which picks one specialist agent for each message.
 
-    The router is a lightweight LLM call with no tools — it only classifies the
-    intent and picks a target agent. Low latency is important here because this
-    call is on the critical path before every routed request.
+    Its instructions are built from `agent_registry`, so they always list
+    exactly the agents you registered. It has no tools, to keep this extra
+    LLM call (made before every routed answer) quick.
 
     Args:
-        model: The LLM model to use (same one used by specialist agents is fine,
-               or swap to a cheaper/faster model for routing).
-        agent_registry: Mapping of agent_name → short capability description.
-            These descriptions are injected directly into the router's system
-            prompt so the LLM knows what each agent can handle.
-            Example:
-                {
-                    "qa": "Answer questions from the knowledge base",
-                    "billing": "Handle billing, invoices, and payment questions",
-                }
+        model: The LLM to use. Can be a cheaper, faster one than the
+            specialists use.
+        agent_registry: Agent name -> one-line description of what it
+            handles. The LLM reads these to decide, so make them clear, e.g.
+            {"qa": "Answer questions from the knowledge base"}.
 
     Returns:
-        A Pydantic AI Agent[None, IntentClassification].  Pass None as deps when
-        running it; it doesn't need database or vector-store access.
+        The router agent. Run it without deps; it needs none.
 
-    To swap to a cheaper model for routing:
-        fast_model = OpenAIModel("gpt-4o-mini", provider=...)
-        router = create_router_agent(fast_model, registry)
+    Example:
+        router = create_router_agent(model, {"qa": "Answer questions", "billing": "Invoices"})
     """
-    # Build the agent list section of the system prompt dynamically so it
-    # always stays in sync with the registry — no manual prompt updates needed
-    # when you add a new agent.
+    # Built from the registry, so adding an agent needs no prompt edits.
     agent_descriptions = "\n".join(
         f"  - {name}: {description}" for name, description in agent_registry.items()
     )
@@ -199,31 +166,17 @@ You must always return a valid classification — never refuse to route.
     return router_agent
 
 
-# ─── Orchestrator ────────────────────────────────────────────────────────────
 class AgentOrchestrator:
-    """Routes messages to specialist agents and supports parallel fan-out.
+    """Send each message to the right specialist agent, or to several at once.
 
-    Instantiate once and reuse across requests (it's stateless).  Wire it as a
-    Singleton in containers.py.
+    It keeps no state, so containers.py creates one and shares it across all
+    requests. For one agent to hand work to another, you could add an
+    `orchestrator` field to AgentDeps and call route() from inside a tool.
 
-    Typical usage (single-route):
+    Example:
         orchestrator = AgentOrchestrator(router, {"qa": qa_agent})
         result = await orchestrator.route("What is X?", deps)
-        print(result.output.answer)   # QAAnswer.answer
-
-    Typical usage (fan-out):
-        result = await orchestrator.fan_out(
-            "Summarise this document",
-            deps,
-            agent_names=["summariser", "safety_checker"],
-        )
-        summary = result.results["summariser"]
-        safety  = result.results["safety_checker"]
-
-    To add handoff between agents (agent A deciding to call agent B):
-        Inside your specialist agent's tool, inject the orchestrator via AgentDeps
-        (add an `orchestrator` field to AgentDeps) and call orchestrator.route()
-        from within the tool.  See agents/base.py for how to extend AgentDeps.
+        both = await orchestrator.fan_out("Summarise this", deps, ["summariser", "safety"])
     """
 
     def __init__(
@@ -231,19 +184,21 @@ class AgentOrchestrator:
         router_agent: Agent[None, IntentClassification],
         agent_registry: dict[str, Agent[AgentDeps, Any]],
     ) -> None:
-        """
+        """Keep the router and the specialist agents.
+
         Args:
-            router_agent: The classification agent produced by create_router_agent().
-            agent_registry: Mapping of agent_name → specialist Agent instance.
-                Must contain at least one agent.  Keys must match the names used
-                when building the router (same keys as the description dict).
+            router_agent: The agent from create_router_agent().
+            agent_registry: Agent name -> agent. Use the same names you gave
+                create_router_agent().
+
+        Raises:
+            ValueError: `agent_registry` is empty.
         """
         if not agent_registry:
             raise ValueError("agent_registry must contain at least one agent")
         self._router = router_agent
         self._agents = agent_registry
 
-    # ─── Route ───────────────────────────────────────────────────────────────
     async def route(
         self,
         message: str,
@@ -253,40 +208,31 @@ class AgentOrchestrator:
         router_history: list[ModelMessage] | None = None,
         fallback_agent: str | None = None,
     ) -> OrchestratorResult:
-        """Classify the message and delegate to a single specialist agent.
-
-        Steps:
-          1. Run the router agent (cheap, no tools) to get IntentClassification.
-          2. Look up the target agent in the registry.
-          3. Run the target agent with full AgentDeps and message history.
-          4. Return OrchestratorResult wrapping both.
+        """Let the router pick one specialist agent, then run it on the message.
 
         Args:
             message: The user's message.
-            deps: AgentDeps built by the service layer (includes conversation_id,
-                  vector_store, prompt_store, etc.).
-            message_history: Previous messages in this conversation, given to
-                the specialist agent. Use text-only history
-                (ConversationManager.load(..., text_only=True)) when different
-                specialists may answer different turns, because each has its
-                own tools.
-            router_history: Previous messages given to the router, so it can
-                route follow-up questions. Should be text only, because the
-                router does not have the specialists' tools (use
-                ConversationManager.load(..., text_only=True)). If left out,
-                the router sees no history.
-            fallback_agent: Name of the agent to use if the router returns a
-                `delegate_to` key that isn't in the registry.  If None and the
-                key is missing, an AgentRoutingError (502) is raised.  Recommended: set this
-                to your most general-purpose agent name.
+            deps: The AgentDeps built by the service, given to the specialist.
+            message_history: Earlier messages, given to the specialist. Use
+                text-only history (ConversationManager.load(...,
+                text_only=True)): turns may have been answered by other
+                agents with other tools.
+            router_history: Earlier messages for the router, so it can route
+                follow-ups like "tell me more". Text only, for the same
+                reason. If left out, the router sees no history.
+            fallback_agent: Agent to use if the router names an agent that
+                does not exist. Usually your most general agent, e.g. "qa".
 
         Returns:
-            OrchestratorResult with the routing decision and the agent's output.
+            The routing decision, the chosen agent's name and its output.
 
         Raises:
-            ValidationFailedError: If fallback_agent is not a known agent (422).
-            AgentRoutingError: If the router picks an unknown agent and there
-                is no fallback (502).
+            ValidationFailedError: `fallback_agent` is not a known agent (422).
+            AgentRoutingError: The router named an unknown agent and there is
+                no fallback (502).
+
+        Example:
+            result = await orchestrator.route("Where is my invoice?", deps, fallback_agent="qa")
         """
         # Check the caller's input before paying for an LLM call.
         if fallback_agent and fallback_agent not in self._agents:
@@ -295,7 +241,7 @@ class AgentOrchestrator:
                 details={"unknown": [fallback_agent], "available": list(self._agents)},
             )
 
-        # Step 1 — Classify intent (router has no deps, pass None)
+        # The router needs no deps.
         logger.info("Routing message", preview=message[:80])
         routing_result = await self._router.run(message, message_history=router_history or [])
         classification = routing_result.output
@@ -308,7 +254,6 @@ class AgentOrchestrator:
             reasoning=classification.reasoning,
         )
 
-        # Step 2 — Resolve target agent
         agent_name = classification.delegate_to
         if agent_name not in self._agents:
             if fallback_agent:
@@ -319,8 +264,8 @@ class AgentOrchestrator:
                 )
                 agent_name = fallback_agent
             else:
-                # The router (an LLM) gave a bad answer: an upstream problem,
-                # not the caller's fault. The full detail goes to the log only.
+                # The router (an LLM) gave a bad answer: not the caller's
+                # fault, so 502, and the details go to the log only.
                 logger.error(
                     "Router returned an unknown agent",
                     requested=agent_name,
@@ -331,7 +276,6 @@ class AgentOrchestrator:
                     "The request could not be routed to an agent. Please try again."
                 )
 
-        # Step 3 — Run specialist agent
         target_agent = self._agents[agent_name]
         agent_result = await target_agent.run(
             message,
@@ -350,7 +294,6 @@ class AgentOrchestrator:
             output=agent_result.output,
         )
 
-    # ─── Fan-out ─────────────────────────────────────────────────────────────
     async def fan_out(
         self,
         message: str,
@@ -360,44 +303,30 @@ class AgentOrchestrator:
         *,
         return_exceptions: bool = True,
     ) -> FanOutResult:
-        """Dispatch the same message to multiple agents in parallel.
-
-        All agents run concurrently via asyncio.gather.  This is useful when
-        you need results from multiple independent agents simultaneously (e.g.,
-        run a summariser AND a sentiment-analyser at the same time).
+        """Send the same message to several agents at the same time.
 
         Args:
-            message: The user's message, broadcast to all agents.
-            deps: Shared AgentDeps — same deps object is passed to every agent.
-                  If agents need different deps, build separate AgentDeps
-                  objects and call route() independently instead.
-            agent_names: List of agent keys to invoke.  All must exist in the
-                registry.
-            message_history: Shared conversation history (all agents get the
-                same history). Use text-only history here (see route()),
-                because each agent has its own tools.
-            return_exceptions: If True (default), a failed agent's error is
-                captured in FanOutResult.errors instead of raising.  Set False
-                to propagate the first exception immediately.
+            message: The user's message, given to every agent.
+            deps: One AgentDeps shared by all agents.
+            agent_names: Names of the agents to run.
+            message_history: Earlier messages, the same for every agent. Use
+                text-only history (see route()).
+            return_exceptions: If True (default), a failing agent's error goes
+                in FanOutResult.errors and the others still return. If False,
+                the first error is raised.
 
         Returns:
-            FanOutResult with results dict (successes) and errors dict
-            (failures, as short safe messages; the full error is logged).
+            Successful outputs in `results`; failures in `errors` as short,
+            safe messages (the full error is logged).
 
         Raises:
-            ValidationFailedError: If any name in agent_names is unknown (422).
+            ValidationFailedError: A name in `agent_names` is unknown (422).
 
-        Example — run safety + summarisation in parallel:
-            result = await orchestrator.fan_out(
-                message="Summarise this article: ...",
-                deps=deps,
-                agent_names=["summariser", "safety_checker"],
-            )
-            if "safety_checker" in result.errors:
-                raise HTTPException(500, "Safety check failed")
-            summary = result.results["summariser"]
+        Example:
+            result = await orchestrator.fan_out(message, deps, ["summariser", "safety_checker"])
+            summary = result.results.get("summariser")
         """
-        # Validate all requested agents exist up front (a 422 for the caller)
+        # Check the names before paying for any LLM call.
         unknown = [name for name in agent_names if name not in self._agents]
         if unknown:
             raise ValidationFailedError(
@@ -408,9 +337,8 @@ class AgentOrchestrator:
 
         logger.info("Fan-out dispatch", agents=agent_names, preview=message[:80])
 
-        # Build coroutines for all agents
         async def _run_one(name: str) -> tuple[str, Any]:
-            """Run a single agent and return (name, output) tuple."""
+            """Run one agent and return (name, output)."""
             agent = self._agents[name]
             result = await agent.run(
                 message,
@@ -419,11 +347,9 @@ class AgentOrchestrator:
             )
             return name, result.output
 
-        # Run all agents concurrently
         tasks = [_run_one(name) for name in agent_names]
         raw_results = await asyncio.gather(*tasks, return_exceptions=return_exceptions)
 
-        # Separate successes from failures
         results: dict[str, Any] = {}
         errors: dict[str, str] = {}
 
@@ -434,7 +360,6 @@ class AgentOrchestrator:
                 errors[name] = str(app_error) if app_error else "The agent failed."
                 logger.error("Fan-out agent failed", agent=name, error=repr(raw))
             else:
-                # raw is a (name, output) tuple from _run_one
                 _, output = raw
                 results[name] = output
 

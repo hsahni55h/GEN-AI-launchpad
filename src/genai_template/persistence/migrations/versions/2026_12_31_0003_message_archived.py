@@ -1,8 +1,8 @@
-"""Add messages.archived: messages folded into a rolling summary.
+"""Add messages.archived: marks messages folded into a rolling summary.
 
-Summarisation used to delete the old messages. Now it keeps them and marks
-them archived=true, so the full history is never lost. Existing rows get
-false (not archived).
+A rolling summary is a short summary that replaces older messages when a chat
+gets long. Summarised messages are kept and marked archived=true, so the full
+history is never lost. Existing rows get false (not archived).
 
 Revision ID: 0003
 Revises: 0002

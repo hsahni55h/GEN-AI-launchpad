@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 
 import pytest
+from pydantic import ValidationError
 
 from genai_template.containers import _build_vector_store
 from genai_template.rag.embedder import build_embedder
@@ -123,10 +124,10 @@ def test_azure_search_cannot_be_created_directly() -> None:
         AzureAISearchStore(settings=VectorStoreSettings())
 
 
-def test_qdrant_says_it_is_not_built() -> None:
-    """qdrant is also not built and says so."""
-    with pytest.raises(NotImplementedError, match="not built yet"):
-        _build_vector_store(VectorStoreSettings(provider="qdrant"))
+def test_unbuilt_provider_cannot_be_chosen() -> None:
+    """A store with no code in the repo (e.g. qdrant) is rejected by the settings."""
+    with pytest.raises(ValidationError):
+        VectorStoreSettings(provider="qdrant")
 
 
 def _brute_force_scores(store: InMemoryVectorStore, query: str) -> dict[str, float]:

@@ -50,7 +50,7 @@ def test_model_gets_timeout_retries_and_settings_from_llm_settings() -> None:
 
 
 async def test_test_model_answers_offline() -> None:
-    """ "test" needs no key and answers without using the network."""
+    """The "test" model needs no key and answers without using the network."""
     model = build_model(LLMSettings(model="test"))
     assert isinstance(model, ReliableModel)
     assert isinstance(model.wrapped, TestModel)

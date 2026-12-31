@@ -1,19 +1,14 @@
-"""Alembic's start-up script: tells Alembic which database and which tables.
+"""Alembic's start-up script: which database to change and which tables to expect.
 
-Alembic runs this file for every command (`make migrate`, `make migration`).
-It does two things:
-
-1. Picks the database. It uses the app's own setting (DATABASE_URL, or
-   DATABASE__URL, from your environment or .env), so the app and its
-   migrations can never point at different databases. Code can still pass
-   another address with config.set_main_option("sqlalchemy.url", ...), which
-   the tests do.
-2. Points Alembic at the app's tables (Base.metadata in persistence/models.py),
-   so `make migration` can compare models.py with the real database and write
-   the difference as a new migration file.
-
-The app talks to the database asynchronously (asyncpg, aiosqlite), so this
-script opens an async connection and runs the migrations through it.
+Alembic (the tool that creates and updates the database tables) runs this
+file for every command, such as `make migrate` and `make migration`.
+It uses the app's own DATABASE_URL setting, so the app and its migrations
+always point at the same database (tests may set another address with
+config.set_main_option("sqlalchemy.url", ...)). It also hands Alembic the
+tables in persistence/models.py, so `make migration` can compare them with the
+real database and write the difference as a new migration file.
+The app's database drivers are async (asyncpg, aiosqlite), so the
+migrations run through an async connection.
 """
 
 from __future__ import annotations
@@ -31,19 +26,19 @@ from genai_template.persistence.models import Base
 from genai_template.settings import get_settings
 
 config = context.config
-# Use the log settings from alembic.ini so you see "Running upgrade ..." lines.
+# Use the log settings in alembic.ini, so you see the "Running upgrade ..." lines.
 if config.config_file_name is not None:
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 target_metadata = Base.metadata
 
 
 def _database_url() -> str:
-    """The address set in code (tests) wins; otherwise use the app's setting."""
+    """Return the database address: one set in code (tests) wins over the app's setting."""
     return config.get_main_option("sqlalchemy.url") or get_settings().database.url
 
 
 def _configure(**kwargs: Any) -> None:
-    """Settings shared by offline and online mode."""
+    """Configure Alembic with the options shared by offline and online mode."""
     is_sqlite = _database_url().startswith("sqlite")
     context.configure(
         target_metadata=target_metadata,
@@ -60,13 +55,14 @@ def _configure(**kwargs: Any) -> None:
 
 
 def run_migrations_offline() -> None:
-    """`alembic upgrade head --sql`: print the SQL instead of running it."""
+    """Print the SQL instead of running it (`alembic upgrade head --sql`)."""
     _configure(url=_database_url(), literal_binds=True, dialect_opts={"paramstyle": "named"})
     with context.begin_transaction():
         context.run_migrations()
 
 
 def _run_with_connection(connection: Connection) -> None:
+    """Run the migrations on an open connection."""
     _configure(connection=connection)
     with context.begin_transaction():
         context.run_migrations()
@@ -74,7 +70,7 @@ def _run_with_connection(connection: Connection) -> None:
 
 async def run_migrations_online() -> None:
     """Connect to the database and apply the migrations."""
-    # NullPool: open one connection for this run and close it afterwards.
+    # NullPool: no pool to keep around; open one connection and close it after.
     engine = create_async_engine(_database_url(), poolclass=pool.NullPool)
     async with engine.connect() as connection:
         await connection.run_sync(_run_with_connection)

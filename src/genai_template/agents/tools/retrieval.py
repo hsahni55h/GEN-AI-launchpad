@@ -1,15 +1,10 @@
-"""Retrieval tool — searches the vector store for relevant knowledge.
+"""The knowledge-base search tool used by the QA agent.
 
-This is an example tool that demonstrates how to:
-- Access agent dependencies via RunContext
-- Call an external service (vector store)
-- Return structured data the LLM can use in its response
-
-To add a new tool:
-1. Define a function decorated with @<agent>.tool
-2. Accept RunContext[AgentDeps] as the first parameter
-3. Access dependencies via ctx.deps
-4. Return data the model can use (strings, dicts, dataclasses)
+search_knowledge_base lets the LLM look up document chunks in the vector
+store (the database that finds text related to a question) and returns them
+as numbered text the LLM can quote. It is also a small, complete example of
+a tool: it takes RunContext[AgentDeps] first, reads services from
+`ctx.deps`, and returns text. Register it with `agent.tool(search_knowledge_base)`.
 """
 
 from __future__ import annotations
@@ -24,6 +19,8 @@ from genai_template.vectorstore.base import clamp_top_k, vector_store_errors
 logger = get_logger(__name__)
 
 
+# pydantic-ai sends this function's docstring to the LLM as the tool
+# description, so write it for the LLM: say what the tool finds and when to use it.
 async def search_knowledge_base(
     ctx: RunContext[AgentDeps],
     query: str,
@@ -32,13 +29,14 @@ async def search_knowledge_base(
     """Search the knowledge base for information relevant to the user's query.
 
     Args:
-        ctx: Agent run context with injected dependencies.
+        ctx: The run context; the vector store is `ctx.deps.vector_store`.
         query: The search query to find relevant documents.
         top_k: Maximum number of results to return. The model picks this, so
             it is held to VECTOR_STORE__SEARCH_TOP_K.
 
     Returns:
-        Formatted string of search results for the LLM to use.
+        The results as numbered lines with scores, or a short message when
+        nothing was found.
     """
     top_k = clamp_top_k(top_k, get_settings().vector_store.search_top_k)
     logger.info(
@@ -55,7 +53,6 @@ async def search_knowledge_base(
     if not results:
         return "No relevant documents found in the knowledge base."
 
-    # Format results for the LLM
     formatted_parts: list[str] = []
     for i, result in enumerate(results, 1):
         formatted_parts.append(f"[{i}] (score: {result.score:.3f}) {result.content}")

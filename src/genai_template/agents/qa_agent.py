@@ -1,31 +1,16 @@
-"""Example QA agent — demonstrates structured output, tools, dynamic prompts, and MCP.
+"""The example question-answering (QA) agent: copy it to build your own.
 
-This agent:
-- Produces structured output (QAAnswer with citations and confidence)
-- Has one built-in tool (search_knowledge_base) wired to the vector store
-- Loads system instructions dynamically from the prompt store
-- Optionally connects to external MCP servers for additional tools
-- Can be used as a reference when building new agents
+It answers questions using the knowledge base and returns a structured
+QAAnswer (the answer, the sources it used, and a confidence score). Its
+instructions come from the prompt store (prompts/system/qa_agent.yaml). It
+has one tool, search_knowledge_base. When MCP__ENABLED=true and
+MCP__CLIENT_SERVERS lists servers, it also gets their tools; MCP (Model
+Context Protocol) is a standard way to offer tools from another program, and
+the LLM uses them just like its own tools.
 
-To create a new agent, copy this file and:
-1. Define your output model (like QAAnswer), with a to_text() method that
-   returns the text to show the user (see TextOutput in agents/base.py)
-2. Register tools specific to your domain
-3. Create a prompt in prompts/system/<your_agent>.yaml
-4. Wire it in containers.py
-5. Call it from a service
-
-───────────────────────────────────────────────────────────────────────────────
-MCP TOOLS
-───────────────────────────────────────────────────────────────────────────────
-When MCP__ENABLED is true and MCP__CLIENT_SERVERS lists some servers,
-this agent automatically gains access to those external MCP tools alongside
-its built-in search_knowledge_base tool.  The LLM decides which tools to use
-based on the user's message — it cannot tell the difference between a built-in
-tool and an MCP tool.
-
-To see which MCP tools are available: start your configured MCP servers and
-check the logs — Pydantic AI lists discovered tools at debug level.
+To make a new agent: copy this file, write your output model with a
+to_text() method, add your tools, add a prompt in prompts/system/, and wire
+it in containers.py (that file's top docstring lists the steps).
 """
 
 from __future__ import annotations
@@ -43,22 +28,20 @@ from genai_template.observability.logging import get_logger
 logger = get_logger(__name__)
 
 
-# ─── Structured Output Models ────────────────────────────────────────────────
 class Citation(BaseModel):
-    """A citation referencing a source document."""
+    """One source document the answer was based on."""
 
     source: str = Field(description="Document or source identifier")
     relevance_score: float = Field(description="How relevant this source is (0-1)")
 
 
 class QAAnswer(BaseModel):
-    """Structured response from the QA agent.
+    """The QA agent's reply: the answer, its sources and a confidence score.
 
-    `answer` comes first and the other fields have defaults on purpose: while
-    streaming, pydantic-ai checks the half-written output against this model
-    after every chunk. If a later field were required, the half-written
-    output would not be valid until the very end, and nothing could be
-    streamed word by word.
+    `answer` comes first and the other fields have defaults on purpose. While
+    streaming, pydantic-ai checks the half-written reply against this model
+    after every piece. If a later field were required, the half-written reply
+    would only be valid at the very end, so nothing could stream word by word.
     """
 
     answer: str = Field(description="The answer to the user's question")
@@ -78,36 +61,31 @@ class QAAnswer(BaseModel):
         return self.answer
 
 
-# ─── Agent Construction ──────────────────────────────────────────────────────
 def create_qa_agent(
     model: Model[Any],
     mcp_servers: list[Any] | None = None,
 ) -> Agent[AgentDeps, QAAnswer]:
-    """Factory function to create the QA agent with the given LLM model.
+    """Build the QA agent for the given LLM model.
 
-    We use a factory instead of a module-level agent so the model can be
-    injected from the DI container (and overridden in tests with TestModel).
+    It is a function rather than a ready-made agent so containers.py can pass
+    in the configured model, and tests can pass pydantic-ai's TestModel.
 
     Args:
-        model: The LLM model to use (from build_model() or TestModel in tests).
-        mcp_servers: Optional list of Pydantic AI MCPServer objects.  When
-            provided, the agent gains access to all tools exposed by those
-            servers in addition to its built-in search_knowledge_base tool.
-            Pass None or [] to run without MCP (default). They are given
-            to pydantic-ai as `toolsets`.
+        model: The LLM to use (from build_model(), or TestModel in tests).
+        mcp_servers: pydantic-ai MCP server objects whose tools the agent may
+            also call. None or [] means no MCP tools. containers.py passes
+            the servers built from the MCP__ settings.
 
-            In the DI container, this is wired from the `mcp_servers`
-            Singleton which builds server connections from config automatically.
-            To disable MCP for this agent specifically, pass mcp_servers=[].
-
-    Returns:
-        A configured Agent[AgentDeps, QAAnswer] ready to use.
+    Example:
+        agent = create_qa_agent(build_model(settings.llm))
+        result = await agent.run("What is our refund policy?", deps=deps)
+        print(result.output.answer)
     """
-    # Each MCP server is a "toolset": a bundle of tools the agent can call.
+    # pydantic-ai calls each MCP server a "toolset": a bundle of tools.
     agent: Agent[AgentDeps, QAAnswer] = Agent(
         model,
         output_type=QAAnswer,
-        toolsets=mcp_servers or [],  # empty list = no MCP tools (safe default)
+        toolsets=mcp_servers or [],
         tool_retries=2,
         output_retries=2,
     )
@@ -115,13 +93,12 @@ def create_qa_agent(
     if mcp_servers:
         logger.info("QA agent created with MCP servers", mcp_server_count=len(mcp_servers))
 
-    # ─── Dynamic system instructions from prompt store ───────────────────────
     # @agent.instructions (not @agent.system_prompt) is sent on every run. A
-    # system prompt is only sent when there is no message history, so on turn
-    # 2 and later it would be missing once old messages were trimmed.
+    # system prompt is only sent when there is no history, so it would go
+    # missing on later turns once old messages were trimmed.
     @agent.instructions
     async def load_system_prompt(ctx: RunContext[AgentDeps]) -> str:
-        """Load system instructions from the prompt store (DB → YAML fallback)."""
+        """Load the instructions from the prompt store, or use a built-in default."""
         try:
             return await ctx.deps.prompt_store.render("system/qa_agent")
         except Exception:
@@ -132,7 +109,6 @@ def create_qa_agent(
                 "your sources when possible."
             )
 
-    # ─── Register tools ──────────────────────────────────────────────────────
     agent.tool(search_knowledge_base)
 
     return agent

@@ -1,19 +1,31 @@
-"""FastAPI application factory and entrypoint.
+"""The entry point: builds the FastAPI web app.
 
-Creates and configures the application:
-1. Loads settings
-2. Sets up observability (logging + tracing) BEFORE creating clients
-   and checks the auth setup is safe (refuses to start if it isn't)
-3. Instantiates the DI container and builds the LLM model, so a missing
-   API key stops the app at startup
-4. Registers middleware, exception handlers, and routers
-5. Uses async lifespan for resource init/teardown
+What it is:
+    create_app() puts the whole app together, in this order:
+        settings -> logging -> auth safety check -> tracing -> FastAPI app
+        -> container -> LLM check -> middleware -> error handlers -> routes
+    The container (containers.py) is the one place that builds and connects
+    every part. Tracing means recording each request and LLM call so you can
+    inspect it in Arize Phoenix. The app refuses to start, with a clear
+    message, if the login setup is unsafe or the LLM can't be built (for
+    example a missing API key).
 
-There is no module-level `app` object: importing this file does nothing.
-Servers call create_app() themselves:
+When to use it:
+    Whenever you start the web server, or in tests that need the whole app.
 
-    uvicorn --factory genai_template.main:create_app
-    gunicorn "genai_template.main:create_app()" -k uvicorn.workers.UvicornWorker
+How to use it:
+    There is no module-level `app` object, so importing this file does
+    nothing. The server calls create_app() itself:
+
+        uvicorn --factory genai_template.main:create_app
+        gunicorn "genai_template.main:create_app()" -k uvicorn.workers.UvicornWorker
+
+    In tests: client = TestClient(create_app(my_settings))
+
+How to change it:
+    - New endpoints: add a file in api/v1/ and list it in api/router.py.
+    - New middleware or startup checks: add them in create_app().
+    - Work to do when the app starts or stops: add it to lifespan().
 """
 
 from __future__ import annotations
@@ -37,19 +49,19 @@ from genai_template.settings import Settings, get_settings
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Manage application lifecycle — init resources on startup, teardown on shutdown.
+    """Run startup work before `yield` and shutdown work after it.
 
-    Runs exactly twice per process (once before `yield`, once after) — never per-request.
+    Runs once when the app starts and once when it stops, never per request.
     """
-    # Resources are initialized lazily via the DI container.
-    # Add explicit startup tasks here if needed (e.g., run migrations, warm caches).
+    # Nothing to do at startup: the container builds each part on first use.
+    # Put startup tasks here if you need them (e.g. warm a cache).
     yield
-    # Shutdown: flush traces and close connections
+    # Send any traces still waiting, then close connections.
     shutdown_tracing()
     container: ApplicationContainer = app.state.container
-    # Stop the prompt file watcher thread (only running with hot reload on)
+    # Stop the thread that watches prompt files (it only runs with hot reload on).
     container.yaml_prompt_store().close()
-    # Dispose database engine
+    # Close the database connection pool.
     engine = container.db_engine()
     from genai_template.persistence.database import dispose_engine
 
@@ -57,7 +69,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
-    """Application factory — builds the fully-configured FastAPI app.
+    """Build and return the fully set-up FastAPI app.
 
     Args:
         settings: Settings to use. Leave it out to use the app's shared
@@ -68,48 +80,47 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         RuntimeError: If the auth setup is unsafe (dev mode outside dev/test).
         ModelConfigError: If LLM__MODEL can't be set up, e.g. its API key is
             missing (see llm/factory.py).
+
+    Example:
+        app = create_app()  # reads settings from the environment and .env
     """
     settings = settings or get_settings()
 
-    # ─── Observability (configure before anything else uses logging) ─────────
+    # Logging first, so everything below logs in the configured format.
     setup_logging(settings)
 
-    # ─── Auth safety check (stop here rather than start an unprotected app) ──
+    # Refuse to start an unprotected app (e.g. auth "dev" mode in production).
     check_auth_settings(settings)
 
-    # Does nothing unless PHOENIX__ENABLED is true.
+    # Tracing does nothing unless PHOENIX__ENABLED is true.
     tracing_on = setup_tracing(settings) is not None
 
-    # ─── FastAPI app ─────────────────────────────────────────────────────────
     app = FastAPI(
         title="GenAI Template",
         description="Production-grade GenAI application template",
         version="0.1.0",
         lifespan=lifespan,
-        # Swagger/ReDoc are fully disabled (not just hidden) outside debug mode, so the
-        # API schema and route list are never exposed in production.
+        # The /docs and /redoc pages are turned off (not just hidden) unless
+        # API__DEBUG is true, so the list of routes is not public in production.
         docs_url="/docs" if settings.api.debug else None,
         redoc_url="/redoc" if settings.api.debug else None,
     )
 
-    # ─── DI Container ────────────────────────────────────────────────────────
     container = ApplicationContainer()
-    # Hand the container this exact Settings object, so everything in the app
-    # (routes, services, the database, the LLM) reads one and the same settings.
+    # Give the container this exact Settings object, so every part of the app
+    # (routes, services, database, LLM) reads the same settings.
     container.settings.override(providers.Object(settings))
-    # app.state is FastAPI's standard place for app-wide objects; route handlers reach
-    # the container from here via Depends() in api/deps.py.
+    # app.state is FastAPI's place for app-wide objects. Routes get services
+    # from here, e.g. get_chat_service() in api/v1/chat.py.
     app.state.container = container
     # Read by request dependencies such as get_current_user() in api/deps.py.
     app.state.settings = settings
 
-    # ─── LLM check (fail fast) ───────────────────────────────────────────────
-    # Build the model now rather than on the first chat, so a missing API key
-    # or endpoint stops the app at startup with a message naming the setting
-    # to fix (ModelConfigError), instead of every chat failing later.
+    # Build the LLM now, not on the first chat, so a missing API key or
+    # address stops the app at startup with a message naming the setting to
+    # fix, instead of every chat failing later.
     container.llm_model()
 
-    # ─── Middleware ──────────────────────────────────────────────────────────
     # Browsers may call the API only from API__CORS_ORIGINS, and only with
     # the methods and headers this API actually uses.
     app.add_middleware(
@@ -122,15 +133,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.add_middleware(RequestContextMiddleware)
 
-    # ─── Exception handlers ──────────────────────────────────────────────────
     register_exception_handlers(app)
 
-    # ─── Routers ─────────────────────────────────────────────────────────────
     app.include_router(api_router, prefix=settings.api.api_prefix)
 
-    # ─── OpenInference instrumentation (auto-traces LLM, HTTP, etc.) ─────────
-    # Wraps every request/response so it shows up as a trace in Phoenix, with no
-    # per-route tracing code needed. Skipped when tracing is off.
+    # Record every request as a trace in Phoenix, with no tracing code needed
+    # in the routes.
     if tracing_on:
         instrument_app(app)
 

@@ -1,14 +1,27 @@
-"""Composite prompt store — checks DB first, falls back to YAML.
+"""The prompt store the app uses: database overrides first, then YAML files.
 
-Why both? The YAML files are the "source of truth" that lives in version control
-and gets reviewed like normal code. The database is an optional override on top of
-that, so a prompt can be tweaked in production (e.g. by a non-engineer, from an
-admin screen) without waiting for a code deploy. If a prompt exists in the
-database, that version wins; otherwise we just use the YAML file.
+What it is:
+    A prompt store gives you prompt text by name (e.g. "system/qa_agent"),
+    picks the right version, and fills in its {{ placeholders }}. This one
+    combines two stores. The YAML files in prompts/ are the main copy, kept
+    in git and reviewed like code. The database is an optional override, so a
+    prompt can be changed in production without a deploy. If a prompt is in
+    the database, that copy wins.
 
-The database part is switched on with PROMPT_STORE__DB_ENABLED=true. When it is
-off (the default) the database is never queried; build_prompt_store() at the
-bottom of this file does that wiring.
+When to use it:
+    Whenever code needs a prompt. Agents get it as ctx.deps.prompt_store.
+
+How to use it:
+    Database overrides are off by default; turn them on with
+    PROMPT_STORE__DB_ENABLED=true. PROMPT_STORE__YAML_DIR and
+    PROMPT_STORE__HOT_RELOAD control the files.
+
+        system_prompt = await ctx.deps.prompt_store.render("system/qa_agent")
+
+How to change it:
+    To add a new prompt, add a YAML file under prompts/. To load prompts from
+    somewhere else, write a class with the PromptStore methods (see store.py)
+    and use it in build_prompt_store() or containers.py.
 """
 
 from __future__ import annotations
@@ -24,26 +37,24 @@ logger = get_logger(__name__)
 
 
 class CompositePromptStore:
-    """Tries the database first; if nothing's there, falls back to the YAML files."""
+    """Look a prompt up in the database first, then in the YAML files."""
 
     def __init__(
         self,
         yaml_store: YamlPromptStore,
         db_store: DbPromptStore | None = None,
     ) -> None:
+        """Keep both stores. With db_store=None only the files are used."""
         self._yaml_store = yaml_store
         self._db_store = db_store
 
     async def get(self, name: str, version: str | None = None) -> PromptTemplate:
-        """Look up a prompt — a database override always wins over the YAML version.
+        """Return a prompt; a database copy wins over the YAML file.
 
-        Args:
-            name: Name of the prompt to look up.
-            version: Optional specific version to look up. Default: None (the
-                newest version).
+        With version=None you get the newest version.
 
-        Returns:
-            The matching PromptTemplate, from the DB if present, else YAML.
+        Raises:
+            PromptNotFoundError: If neither store has the prompt.
         """
         if self._db_store:
             db_result = await self._db_store.get(name, version)
@@ -54,16 +65,9 @@ class CompositePromptStore:
         return await self._yaml_store.get(name, version)
 
     async def list_versions(self, name: str) -> list[str]:
-        """Merge the versions from both stores into one list, oldest first.
+        """Return the versions found in either store, oldest first (v9 before v10).
 
-        A version found in both stores is listed once. The order is the
-        natural one from version_sort_key() (v9 before v10).
-
-        Args:
-            name: Name of the prompt to look up.
-
-        Returns:
-            The union of DB and YAML version strings, oldest first.
+        A version found in both stores is listed once.
         """
         versions: set[str] = set()
         if self._db_store:
@@ -72,20 +76,13 @@ class CompositePromptStore:
         return sorted(versions, key=version_sort_key)
 
     async def render(self, name: str, version: str | None = None, **variables: object) -> str:
-        """Look up a prompt (DB-first, YAML-fallback) and fill in its {{ jinja }} placeholders.
+        """Look up a prompt and fill in its {{ placeholders }} with `variables`.
 
-        Args:
-            name: Name of the prompt to look up.
-            version: Optional specific version to use. Default: None (the
-                newest version).
-            **variables: Values to substitute into the prompt's Jinja2
-                placeholders.
+        Filling in is done safely (see rendering.py): a template can't run
+        code, and a missing variable is an error.
 
-        Returns:
-            The rendered prompt text.
-
-        Rendering runs in a sandbox (see prompts/rendering.py), so a template
-        cannot run code on the server, and a missing variable is an error.
+        Example:
+            text = await store.render("user/qa_user_template", user_message="Hi")
         """
         template = await self.get(name, version)
         return render_prompt(template.template, **variables)
@@ -96,17 +93,12 @@ def build_prompt_store(
     db_store: DbPromptStore,
     db_enabled: bool,
 ) -> CompositePromptStore:
-    """Build the app's prompt store, honouring PROMPT_STORE__DB_ENABLED.
-
-    Called once by the dependency container (containers.py).
+    """Build the app's prompt store; containers.py calls this once.
 
     Args:
-        yaml_store: The prompt files from prompts/.
-        db_store: The database prompt store.
-        db_enabled: True = database prompts win over the files.
-            False = only the files are used and the database is never queried.
-
-    Returns:
-        A CompositePromptStore, with or without the database part.
+        yaml_store: Reads the prompt files.
+        db_store: Reads database overrides.
+        db_enabled: The PROMPT_STORE__DB_ENABLED setting. If False, the
+            database is never asked for prompts.
     """
     return CompositePromptStore(yaml_store=yaml_store, db_store=db_store if db_enabled else None)

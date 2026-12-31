@@ -1,22 +1,33 @@
-"""Checks who is calling the API.
+"""Check the API key on each request and find out who is calling.
 
-The rule is simple: no valid key, no access (a "401 Unauthorized" response).
+What it is:
+    Every caller sends a secret key in a header:
 
-Each caller sends a secret key in the header:
+        Authorization: Bearer <key>
 
-    Authorization: Bearer <key>
+    The keys live in the AUTH__API_KEYS setting as {user_id: key}. When a key
+    matches, the request runs as that user, so the ownership checks in
+    v1/sessions.py keep one user's conversations away from another's. No
+    valid key means a "401 Unauthorized" response.
 
-The keys live in settings.auth.api_keys as {user_id: key}. When a key matches,
-the request runs as that user, so the ownership checks in sessions.py really do
-keep one user's conversations away from another.
+When to use it:
+    Routes don't call this file directly. They ask for a `CurrentUser`
+    (see deps.py), which uses authenticate() below. main.py calls
+    check_auth_settings() once at startup.
 
-For local development there is a "dev" mode that skips the key check and treats
-everyone as one fixed "dev-user". It has to be switched on on purpose
-(auth.mode: "dev"), it logs a loud warning, and the app refuses to start with it
-outside a dev or test environment.
+How to use it:
+    AUTH__API_KEYS='{"alice": "a-long-random-key"}'
 
-Later, this can be swapped for real login tokens (OIDC/JWT) from an identity
-provider without changing any route: routes only ever ask for a `User`.
+        curl -H "Authorization: Bearer a-long-random-key" .../api/v1/sessions
+
+    For local work, AUTH__MODE=dev skips the key check and treats everyone
+    as "dev-user". It logs a loud warning, and the app refuses to start with
+    it unless ENV is "dev" or "test".
+
+How to change it:
+    To use real login tokens (for example OIDC/JWT from your identity
+    provider), change authenticate() to check the token and return a `User`.
+    No route needs to change, because routes only ever ask for a `User`.
 """
 
 from __future__ import annotations
@@ -43,14 +54,11 @@ class User(BaseModel):
 
 
 def check_auth_settings(settings: Settings) -> None:
-    """Make sure the auth setup is safe before the app starts.
+    """Stop the app from starting with an unsafe auth setup.
 
-    Called once at startup. It stops the app from starting in dev mode in a
-    real environment, and warns loudly about setups that are risky or that
-    will reject every request.
-
-    Args:
-        settings: The full application settings.
+    Called once at startup. Refuses dev mode outside a dev or test
+    environment, and logs a warning for setups that are risky or that will
+    reject every request (no keys configured).
 
     Raises:
         RuntimeError: If dev mode is switched on outside a dev or test environment.
@@ -75,7 +83,11 @@ def check_auth_settings(settings: Settings) -> None:
 
 
 def authenticate(authorization: str | None, auth: AuthSettings) -> User:
-    """Work out which user sent the request, or reject it.
+    """Return the user who sent the request, or reject it with 401.
+
+    Example:
+        user = authenticate("Bearer a-long-random-key", settings.auth)
+        user.id  # -> "alice"
 
     Args:
         authorization: The raw "Authorization" header, or None if it was missing.
@@ -101,7 +113,7 @@ def authenticate(authorization: str | None, auth: AuthSettings) -> User:
 
 
 def _read_bearer_key(authorization: str | None) -> str | None:
-    """Pull the key out of a "Bearer <key>" header. Returns None if it isn't there."""
+    """Return the key from a "Bearer <key>" header, or None if there isn't one."""
     if not authorization:
         return None
     scheme, _, key = authorization.partition(" ")
@@ -114,11 +126,10 @@ def _read_bearer_key(authorization: str | None) -> str | None:
 def _find_user_for_key(supplied_key: str, auth: AuthSettings) -> str | None:
     """Return the user ID whose key matches, or None if no key matches.
 
-    Uses secrets.compare_digest, which takes the same time whether the keys
-    differ in the first character or the last. A normal == stops at the first
-    difference, which could let an attacker guess a key one character at a time
-    by measuring response times. We also check every key instead of stopping
-    early, for the same reason.
+    secrets.compare_digest takes the same time wherever two keys differ. A
+    normal == stops at the first difference, so an attacker could guess a key
+    one character at a time by timing responses. Every key is checked, without
+    stopping early, for the same reason.
     """
     matched_user: str | None = None
     for user_id, key in auth.api_keys.items():

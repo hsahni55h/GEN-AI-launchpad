@@ -1,21 +1,24 @@
-"""Chat service — sits between the API layer and the AI agent.
+"""Chat service: runs one chat turn with the QA agent and saves it.
 
-For every incoming chat message, this service:
-1. Picks the conversation: the one the caller passed in, or a new id
-2. Loads recent message history (pydantic-ai messages), trimmed to fit the
-   model's context window
-3. Builds the AgentDeps object the agent needs to run
-4. Runs the agent (or streams it, in chat_stream())
-5. Only if the agent succeeded: saves the user's message and the reply
-   together in one transaction, with token counts and how long the call took.
-   A failed call saves nothing, so no question is left without an answer.
-6. Optionally summarises older messages so long conversations don't blow past
-   the context window
+What it is:
+    The step between the /chat endpoints and the agent. For each message it
+    loads the conversation history (trimmed to fit the model's context
+    window, the most text an LLM can read at once), runs the agent, and saves
+    the question and reply together with token counts and timing. If the
+    agent fails, nothing is saved, so no question is left without an answer.
 
-Keeping all of this here — instead of in the API routes, or inside the agent
-itself — means the API layer only deals with HTTP, and the agent only deals
-with generating an answer. Neither one needs to know how conversations are
-stored.
+When to use it:
+    When one agent answers every message. Use OrchestrateService when a
+    router should pick between several agents.
+
+How to use it:
+    conversation_id, answer = await chat_service.chat("Hi!", user_id="alice")
+    # Pass conversation_id back on the next call to continue the conversation.
+
+How to change it:
+    To use another agent, pass it to ChatService in containers.py. To give
+    the agent more inputs, extend AgentDeps (agents/base.py) and fill them
+    in _prepare().
 """
 
 from __future__ import annotations
@@ -62,7 +65,10 @@ StreamEvent = StreamDelta | StreamDone
 
 
 class ChatService:
-    """Orchestrates chat interactions — the bridge between HTTP and AI."""
+    """Run chat turns with one agent and save them in the conversation history.
+
+    containers.py builds a new one for each request.
+    """
 
     def __init__(
         self,
@@ -71,6 +77,7 @@ class ChatService:
         prompt_store: CompositePromptStore,
         vector_store: VectorStore,
     ) -> None:
+        """Keep the agent and the stores it needs."""
         self._agent = agent
         self._conversation_manager = conversation_manager
         self._prompt_store = prompt_store
@@ -83,25 +90,29 @@ class ChatService:
         conversation_id: uuid.UUID | None = None,
         metadata: dict[str, object] | None = None,
     ) -> tuple[uuid.UUID, QAAnswer]:
-        """Process a chat message and return a structured response.
+        """Answer one message and save the question and reply.
 
         Args:
-            message: The user's message text.
-            user_id: Authenticated user identifier.
-            conversation_id: Existing conversation UUID, or None to create a
-                new conversation.
-            metadata: Optional extra data from the request (for example
-                {"channel": "web"}). Saved on the conversation; later turns
-                add to it (see ConversationManager.save_turn()).
+            message: The user's message.
+            user_id: The signed-in user.
+            conversation_id: The conversation to continue, or None to start a
+                new one.
+            metadata: Extra request data to save on the conversation, e.g.
+                {"channel": "web"}. Later turns add to it.
 
         Returns:
-            A (conversation_id, QAAnswer) tuple. conversation_id is the real ID
-            this exchange was saved under — a freshly created one if none was
-            passed in — so the caller can send it back on the next turn to
-            continue this same conversation.
+            (conversation_id, answer). conversation_id is the id the turn was
+            saved under (a new one if you passed None); send it back next time
+            to continue the conversation.
 
         Raises:
-            Any error from the agent. Nothing is saved in that case.
+            ConversationNotFoundError: The conversation is unknown or belongs
+                to another user.
+            Any error from the agent; nothing is saved in that case.
+
+        Example:
+            conversation_id, answer = await chat_service.chat("Refund rules?", "alice")
+            print(answer.answer, answer.citations)
         """
         with start_span("chat_service.chat", {"user_id": user_id}):
             conversation_id, is_new, history, deps = await self._prepare(
@@ -113,16 +124,11 @@ class ChatService:
             result = await self._agent.run(message, deps=deps, message_history=history)
             latency_ms = int((time.perf_counter() - start_time) * 1000)
 
-            # result.usage() has the token counts of this run:
-            #   .input_tokens  — tokens sent to the LLM (prompt + history)
-            #   .output_tokens — tokens the LLM generated
-            # They are saved with the reply, which makes cost/performance
-            # queries on the messages table possible later
-            # (SUM(tokens_in + tokens_out), AVG(latency_ms), etc).
+            # Tokens are pieces of words; LLMs count and charge by them. Saving
+            # them with each reply lets you query cost and speed later.
             usage = result.usage()
 
-            # Save the question and the answer together. If the agent call
-            # above raised, we never get here and nothing is saved.
+            # Saved only after the agent succeeded, so a failure saves nothing.
             await self._conversation_manager.save_turn(
                 conversation_id,
                 user_message=message,
@@ -140,8 +146,8 @@ class ChatService:
             )
 
             # Optional: summarise older messages once a conversation gets long,
-            # so future turns don't need the full history to fit in context.
-            # Disabled by default — uncomment and supply a summarizer to enable:
+            # so later turns still fit in the context window. Off by default;
+            # uncomment to turn it on:
             #
             # async def summarizer(messages):
             #     r = await self._agent.run(
@@ -175,23 +181,19 @@ class ChatService:
         conversation_id: uuid.UUID | None = None,
         metadata: dict[str, object] | None = None,
     ) -> AsyncIterator[StreamEvent]:
-        """Stream a chat response as it is written, piece by piece.
+        """Answer one message, sending the reply piece by piece as it is written.
 
-        Same steps as chat() above, but uses Pydantic AI's run_stream() so the
-        caller gets text as soon as it is available, instead of waiting for
-        the full answer.
-
-        The agent returns a structured QAAnswer, not plain text, so we use
-        stream_output(): it gives the half-written QAAnswer again and again
-        as it grows. We send only the newly added end of its text each time.
+        Same steps and arguments as chat(). The agent's reply is a QAAnswer,
+        not plain text, so stream_output() gives the growing QAAnswer again
+        and again; only the newly added end of its text is sent each time.
 
         Yields:
-            StreamDelta for each new piece of text, then one StreamDone once
-            the full reply has been saved.
+            A StreamDelta for each new piece of text, then one StreamDone
+            after the full reply has been saved.
 
         Raises:
-            Any error from the agent. Nothing is saved in that case; the API
-            layer turns the error into an SSE "error" event.
+            Any error from the agent; nothing is saved, and the API turns it
+            into an SSE (server-sent events) "error" event.
         """
         with start_span("chat_service.chat_stream", {"user_id": user_id}):
             conversation_id, is_new, history, deps = await self._prepare(
@@ -206,7 +208,7 @@ class ChatService:
             ) as stream:
                 async for partial in stream.stream_output(debounce_by=None):
                     text = output_text(partial)
-                    # Only send text that continues what was already sent.
+                    # Skip updates that rewrite text already sent; it can't be unsent.
                     if len(text) > len(sent) and text.startswith(sent):
                         yield StreamDelta(text[len(sent) :])
                         sent = text
@@ -244,10 +246,9 @@ class ChatService:
     async def ensure_owned(self, user_id: str, conversation_id: uuid.UUID | None) -> None:
         """Raise ConversationNotFoundError unless the user may continue this conversation.
 
-        None (start a new conversation) is always allowed. chat() and
-        chat_stream() already check this themselves; the /chat/stream
-        endpoint also calls it first, because once a stream has started the
-        HTTP status (200) can't be changed to 404 any more.
+        None (a new conversation) is always allowed. chat() and chat_stream()
+        check this themselves; /chat/stream also calls it first, because once
+        a stream has started the HTTP status (200) can no longer become 404.
         """
         if conversation_id is not None:
             await self._conversation_manager.ensure_owned(conversation_id, user_id)
@@ -258,15 +259,13 @@ class ChatService:
         user_id: str,
         conversation_id: uuid.UUID | None,
     ) -> tuple[uuid.UUID, bool, list[ModelMessage], AgentDeps]:
-        """Get everything needed before the agent runs.
+        """Return (conversation_id, is_new, history, deps) for a run.
 
-        Returns (conversation_id, is_new, history, deps). For a new
-        conversation we only pick an id here; the conversation is created
-        later by save_turn(), together with the first messages, so a failed
-        first turn leaves no empty conversation behind.
+        A new conversation only gets an id here; save_turn() creates it with
+        its first messages, so a failed first turn leaves nothing behind.
 
         Raises:
-            ConversationNotFoundError: conversation_id is unknown or belongs
+            ConversationNotFoundError: The conversation is unknown or belongs
                 to another user (the API answers 404).
         """
         is_new = conversation_id is None
@@ -275,8 +274,8 @@ class ChatService:
             history: list[ModelMessage] = []
         else:
             await self._conversation_manager.ensure_owned(conversation_id, user_id)
-            # load() trims the history to a token budget, dropping the oldest
-            # turns first, so it always fits in the model's context window.
+            # load() drops the oldest turns first so the history fits in the
+            # model's context window.
             history = await self._conversation_manager.load(conversation_id)
 
         deps = AgentDeps(

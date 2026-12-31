@@ -1,21 +1,33 @@
-"""Chat endpoints — POST /chat, POST /chat/stream, and POST /chat/orchestrate.
+"""Chat endpoints: send a message to the agents and get an answer back.
 
-Endpoint summary:
-  POST /chat             — Single-agent Q&A (direct call to QA agent).
-  POST /chat/stream      — Same as /chat but streamed as Server-Sent Events:
-                           plain "message" events carry new pieces of the
-                           answer text, then one "done" event carries
-                           {"conversation_id", "answer"} as JSON. If anything
-                           fails, an "error" event is sent instead of "done".
-  POST /chat/orchestrate — Multi-agent: router classifies intent → specialist
-                           agent handles the request.  Returns routing metadata
-                           alongside the answer so callers can see *why* a
-                           particular agent was chosen.
-  POST /chat/fan-out     — Dispatch the same message to multiple agents in
-                           parallel and return all their results.  Useful when
-                           you want every agent's perspective simultaneously.
+What it is:
+    Four endpoints, all under /chat (so /api/v1/chat by default):
 
-All endpoints share the same ChatRequest body schema.
+        POST /chat              one answer from the QA agent
+        POST /chat/stream       the same answer, sent piece by piece
+        POST /chat/orchestrate  a router agent picks the best agent for you
+        POST /chat/fan-out      several agents answer the same message at once
+
+    An agent is an LLM with its own instructions and tools; the QA agent
+    answers from the knowledge base (see agents/). Each turn is saved in a
+    conversation, so you can send conversation_id to continue it.
+
+When to use it:
+    Start with POST /chat. Use /chat/stream for a chat UI that shows text as
+    it arrives, /chat/orchestrate once you have more than one specialist
+    agent, and /chat/fan-out to compare or check answers from several agents.
+
+How to use it:
+    POST /api/v1/chat
+    Authorization: Bearer <your key>
+    {"message": "What is the refund policy?"}
+
+    The reply contains conversation_id; send it back to keep talking.
+
+How to change it:
+    The routes only check the request and call ChatService or
+    OrchestrateService (services/). Change behaviour there. To add a new
+    agent, follow the steps at the top of containers.py.
 """
 
 from __future__ import annotations
@@ -43,9 +55,8 @@ router = APIRouter(prefix="/chat", tags=["chat"])
 logger = get_logger(__name__)
 
 
-# ─── Request / Response Models ───────────────────────────────────────────────
 class ChatRequest(BaseModel):
-    """Request body for all chat endpoints."""
+    """Request body for /chat and /chat/stream."""
 
     # Unknown fields are an error (422), so a typo such as "session_id"
     # instead of "conversation_id" is reported instead of silently ignored.
@@ -65,7 +76,7 @@ class ChatRequest(BaseModel):
 
 
 class ChatResponse(BaseModel):
-    """Response from the /chat endpoint (single-agent)."""
+    """Response from /chat: the conversation ID and the QA agent's answer."""
 
     conversation_id: uuid.UUID
     answer: QAAnswer
@@ -74,8 +85,8 @@ class ChatResponse(BaseModel):
 class OrchestrateRequest(BaseModel):
     """Request body for /chat/orchestrate.
 
-    Extends ChatRequest with an optional fallback_agent field so callers can
-    control what happens when the router returns an unknown intent.
+    Same fields as ChatRequest, plus fallback_agent: the agent to use when the
+    router picks an agent name that doesn't exist.
     """
 
     # Unknown fields are an error (422), so a typo such as "session_id"
@@ -105,24 +116,20 @@ class OrchestrateRequest(BaseModel):
 
 
 class OrchestrateResponse(BaseModel):
-    """Response from /chat/orchestrate — includes routing metadata + agent output.
+    """Response from /chat/orchestrate: the chosen agent, why, and its answer.
 
-    The `output` field is the specialist agent's structured result (e.g. QAAnswer).
-    Inspect `routing.intent` and `routing.agent_name` to understand which agent
-    handled the request and why.
+    `output` is the chosen agent's result (e.g. a QAAnswer). `routing` holds
+    the router's decision and reasoning; `agent_name` is the agent that ran.
     """
 
     conversation_id: uuid.UUID
     routing: IntentClassification
     agent_name: str
-    output: Any  # Cast to the specific type based on routing.intent
+    output: Any  # its shape depends on which agent ran (agent_name)
 
 
 class FanOutRequest(BaseModel):
-    """Request body for /chat/fan-out.
-
-    Specify which agents should receive the message in parallel.
-    """
+    """Request body for /chat/fan-out: the message and which agents get it."""
 
     # Unknown fields are an error (422), so a typo such as "session_id"
     # instead of "conversation_id" is reported instead of silently ignored.
@@ -143,37 +150,29 @@ class FanOutRequest(BaseModel):
 
 
 class FanOutResponse(BaseModel):
-    """Response from /chat/fan-out — all agents' results and any errors."""
+    """Response from /chat/fan-out: each agent's result, and errors for any that failed."""
 
     conversation_id: uuid.UUID
-    results: dict[str, Any]  # agent_name → structured output
-    errors: dict[str, str]  # agent_name → error message (only on partial failure)
+    results: dict[str, Any]  # agent name -> its result
+    errors: dict[str, str]  # agent name -> error message, only for agents that failed
 
 
-# ─── Dependency helpers ──────────────────────────────────────────────────────
 def get_chat_service(request: Request) -> ChatService:
-    """Resolve ChatService from the single app-wide container (built once in main.py).
+    """Return the ChatService from the app-wide container that main.py builds once.
 
-    Uses request.app.state.container rather than ApplicationContainer() directly,
-    so singletons (DB engine, vector store, etc.) are actually shared across
-    requests instead of being rebuilt from scratch every time.
+    Using the shared container (not a new ApplicationContainer()) means the
+    database engine, vector store and so on are reused across requests.
     """
     container: ApplicationContainer = request.app.state.container
     return container.chat_service()
 
 
 def get_orchestrate_service(request: Request) -> OrchestrateService:
-    """Resolve OrchestrateService from the single app-wide container.
-
-    If you haven't wired orchestrate_service in containers.py yet, this will
-    raise an AttributeError with a clear message.  See containers.py for the
-    wiring instructions.
-    """
+    """Return the OrchestrateService from the app-wide container."""
     container: ApplicationContainer = request.app.state.container
     return container.orchestrate_service()
 
 
-# ─── Single-agent endpoints (unchanged) ──────────────────────────────────────
 @router.post("", response_model=ChatResponse)
 async def chat(
     body: ChatRequest,
@@ -181,7 +180,12 @@ async def chat(
     request_id: RequestId,
     service: ChatService = Depends(get_chat_service),
 ) -> ChatResponse:
-    """Process a chat message and return a structured response (single QA agent)."""
+    """Send a message to the QA agent and get its answer.
+
+    Leave out conversation_id to start a new conversation; send the returned
+    conversation_id to continue it. The answer includes the text, the sources
+    it used (citations) and a confidence score.
+    """
     conversation_id, answer = await service.chat(
         message=body.message,
         user_id=user.id,
@@ -198,15 +202,17 @@ async def chat_stream(
     request_id: RequestId,
     service: ChatService = Depends(get_chat_service),
 ) -> EventSourceResponse:
-    """Stream a chat response as Server-Sent Events (single QA agent).
+    """Send a message to the QA agent and get the answer as it is written.
 
-    Events, in order:
-      - "message" (the default SSE event): data is the next piece of text.
-      - "done": data is {"conversation_id": ..., "answer": ...} as JSON,
-        sent after the reply has been saved.
-      - "error": sent instead of "done" if the agent fails. data is
-        {"error_code": ..., "detail": ...} as JSON, e.g. LLM_TIMEOUT with a
-        short safe message. Nothing is saved for that turn.
+    The reply is a stream of Server-Sent Events (SSE, a standard way for a
+    server to push text to a browser bit by bit). Events, in order:
+
+    - "message": data is the next piece of the answer text.
+    - "done": data is {"conversation_id": ..., "answer": ...} as JSON, sent
+      after the reply has been saved.
+    - "error": sent instead of "done" if the agent fails. data is
+      {"error_code": ..., "detail": ...} as JSON, e.g. LLM_TIMEOUT with a
+      short message. Nothing is saved for that turn.
 
     An unknown conversation_id, or one that belongs to another user, gets a
     plain 404 before the stream starts.
@@ -229,8 +235,8 @@ async def chat_stream(
                     done = {"conversation_id": str(event.conversation_id), "answer": event.answer}
                     yield {"event": "done", "data": json.dumps(done)}
         except Exception as exc:
-            # Log the real error. Only our own short app error messages are
-            # sent to the client; any other text may contain internal details.
+            # Log the real error, but send the client only our own short app
+            # error messages; other error text may leak internal details.
             logger.exception("Chat stream failed", request_id=request_id)
             app_error = exc if isinstance(exc, AppError) else to_app_error(exc)
             error = {
@@ -242,7 +248,6 @@ async def chat_stream(
     return EventSourceResponse(event_generator())
 
 
-# ─── Multi-agent endpoints ───────────────────────────────────────────────────
 @router.post("/orchestrate", response_model=OrchestrateResponse)
 async def chat_orchestrate(
     body: OrchestrateRequest,
@@ -250,16 +255,17 @@ async def chat_orchestrate(
     request_id: RequestId,
     service: OrchestrateService = Depends(get_orchestrate_service),
 ) -> OrchestrateResponse:
-    """Route the message to the best specialist agent via the router agent.
+    """Let a router agent pick the best agent for the message, then run it.
 
-    The router LLM classifies the intent, then the matching specialist agent
-    handles the request.  The response includes routing metadata so clients
-    can see which agent ran and how confident the router was.
+    The router reads the message, decides what the user wants (the intent)
+    and passes it to the matching agent. The response says which agent ran,
+    why, and how sure the router was.
 
-    Use this endpoint instead of /chat when:
-    - You have multiple specialist agents with distinct capabilities
-    - You want automatic intent-based routing
-    - You need to log/audit which agent handled each request
+    Use this instead of /chat when you have several agents for different
+    jobs, or need to record which agent handled each request.
+
+    If the router picks an agent that doesn't exist, fallback_agent is used;
+    without one, you get a 502 error.
 
     Example response:
         {
@@ -296,16 +302,14 @@ async def chat_fan_out(
     request_id: RequestId,
     service: OrchestrateService = Depends(get_orchestrate_service),
 ) -> FanOutResponse:
-    """Broadcast the message to multiple agents simultaneously.
+    """Send the same message to several agents at once and get all their results.
 
-    All requested agents run in parallel and their results are returned
-    together.  Partial failures are captured in the `errors` field so
-    one failing agent doesn't break the entire response.
+    The agents run at the same time. If one fails, its error goes in `errors`
+    and the others still return their results in `results`.
 
-    Use this endpoint when:
-    - You need responses from multiple independent agents for the same message
-    - You want to run a primary agent + a quality/safety checker in parallel
-    - You're building comparison or ensemble workflows
+    Use it to compare answers, or to run a main agent next to a checker agent.
+    The template ships with one agent, "qa"; "compliance_checker" below is an
+    example of an agent you could add.
 
     Example request:
         {

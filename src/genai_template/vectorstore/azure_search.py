@@ -1,34 +1,42 @@
-"""Azure AI Search store: an empty skeleton, NOT BUILT YET.
+"""Azure AI Search store: an unfinished example of a cloud vector store.
 
-Picking it (VECTOR_STORE__PROVIDER=azure_search) stops with a
-NotImplementedError that points here. It used to quietly return no results,
-which looked like "nothing found" and hid the problem. Until you build it, use
-the default in_memory store (vectorstore/in_memory.py).
+What it is:
+    A skeleton for a vector store (a database that finds the text chunks most
+    related to a question) backed by Azure AI Search. The methods are empty:
+    each one says which Azure calls to make. Azure is just one example; the
+    same steps work for any cloud store.
 
-───────────────────────────────────────────────────────────────────────────────
-HOW TO BUILD IT
-───────────────────────────────────────────────────────────────────────────────
-1. Install the Azure client library:   uv sync --extra azure
-2. In the Azure portal, create a search index (default name "knowledge-base")
-   with these fields:
-       id         string, key
-       content    string, searchable
-       source     string, filterable
-       embedding  collection of single-precision numbers (a vector field) whose
-                  size matches EMBEDDING__DIMENSIONS
-3. Set AZURE_SEARCH_ENDPOINT, AZURE_SEARCH_API_KEY and a real embedding model
-   (e.g. EMBEDDING__MODEL=azure:<deployment>; the fake one gives all-zero
-   vectors, which a vector search cannot rank).
-4. Fill in the methods below. Each one has the Azure calls to make.
-   Ingestion already puts each chunk's vector in document["embedding"].
-   search() only gets the query text, so it must embed the query itself: give
-   this class an EmbeddingService and pass it in from containers.py.
-5. Delete the `raise` in __init__ and build the client there (example below).
-6. Check it with the same steps as tests/unit/test_vector_store.py.
+When to use it:
+    Only once you have finished it. Until then, picking it
+    (VECTOR_STORE__PROVIDER=azure_search) stops the app with a
+    NotImplementedError that points to this file, so it can never silently
+    return no results. Use the default in_memory store (in_memory.py) instead.
 
-Any other store (Qdrant, pgvector, Pinecone, ...) is built the same way: a
-class with these async methods (see vectorstore/base.py), plus one
-branch in _build_vector_store() in containers.py.
+How to use it (how to finish it):
+    1. Install the Azure client library:   uv sync --extra azure
+    2. In the Azure portal, create a search index (default name
+       "knowledge-base") with these fields:
+           id         string, key
+           content    string, searchable
+           source     string, filterable
+           embedding  a vector field (list of single-precision numbers) whose
+                      size matches EMBEDDING__DIMENSIONS
+    3. Set AZURE_SEARCH_ENDPOINT, AZURE_SEARCH_API_KEY and a real embedding
+       model (e.g. EMBEDDING__MODEL=azure:<deployment>). An embedding is a list
+       of numbers that captures a text's meaning; the "fake" provider returns
+       all zeros, which a vector search cannot rank.
+    4. Fill in the methods below.
+       Ingestion already puts each chunk's vector in document["embedding"].
+       search() only gets the query text, so it must embed the query itself:
+       give this class an EmbeddingService and pass it in from containers.py.
+    5. Delete the `raise` in __init__ and create the client there (example
+       below).
+    6. Test it with the same checks as tests/unit/test_vector_store.py.
+
+How to change it:
+    You could add any other store (for example Qdrant, pgvector or Pinecone)
+    the same way: a class with the async methods listed in base.py, plus one
+    branch in _build_vector_store() in containers.py.
 """
 
 from __future__ import annotations
@@ -49,16 +57,16 @@ NOT_BUILT_MESSAGE = (
 
 
 class AzureAISearchStore:
-    """Skeleton of a VectorStore backed by Azure AI Search. Not built yet.
+    """A VectorStore backed by Azure AI Search. Not built yet.
 
-    Raises NotImplementedError as soon as it is created, so nobody mistakes it
-    for a working store. See the module docstring for how to finish it.
+    Creating it raises NotImplementedError, so nobody mistakes it for a
+    working store. See the top of this file for how to finish it.
     """
 
     def __init__(self, settings: VectorStoreSettings) -> None:
         """Keep the settings. Delete the `raise` once the methods are filled in.
 
-        Building the client looks like this:
+        Creating the client looks like this:
 
             from azure.core.credentials import AzureKeyCredential
             from azure.search.documents.aio import SearchClient

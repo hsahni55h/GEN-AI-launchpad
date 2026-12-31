@@ -1,53 +1,20 @@
-"""Parallel tool execution helper — run multiple tool calls concurrently.
+"""Run several async lookups at the same time from inside one tool.
 
-When a Pydantic AI agent decides it needs information from several sources
-(e.g., search the knowledge base AND fetch from an external API), the tool
-calls happen sequentially by default.  This module provides a helper that
-lets you kick off multiple async operations at the same time from inside a
-single tool function.
+Use run_tools_parallel when one tool needs data from several places, for
+example the knowledge base, an outside API and a cache. Running them together
+takes as long as the slowest one, not all of them added up. Each function must take
+RunContext as its first argument, like any pydantic-ai tool.
 
-───────────────────────────────────────────────────────────────────────────────
-WHEN TO USE THIS
-───────────────────────────────────────────────────────────────────────────────
-Use run_tools_parallel when a SINGLE tool needs to aggregate results from
-multiple async sources.  Example: a "research" tool that simultaneously
-queries the knowledge base, calls an external REST API, and reads a cache.
-
-This is DIFFERENT from AgentOrchestrator.fan_out(), which dispatches the
-same message to multiple *agents* in parallel.  The right abstraction:
-
-  ┌─────────────────────────────────────────────────────────────────┐
-  │  WITHIN an agent (one agent, multiple data sources)             │
-  │  → use run_tools_parallel() in a tool function                  │
-  │                                                                 │
-  │  ACROSS agents (multiple agents, same message)                  │
-  │  → use AgentOrchestrator.fan_out() in the service layer         │
-  └─────────────────────────────────────────────────────────────────┘
-
-───────────────────────────────────────────────────────────────────────────────
-USAGE EXAMPLE
-───────────────────────────────────────────────────────────────────────────────
-
-    from genai_template.agents.tools.parallel import run_tools_parallel
+Not to be confused with AgentOrchestrator.fan_out() (orchestrator.py), which
+sends one message to several *agents* at once.
 
     @agent.tool
     async def research(ctx: RunContext[AgentDeps], query: str) -> str:
-        # Kick off three async lookups simultaneously
-        results = await run_tools_parallel(
-            ctx,
-            [
-                (search_knowledge_base, {"query": query, "top_k": 3}),
-                (fetch_external_api,    {"endpoint": "/data", "q": query}),
-                (read_from_cache,       {"key": query}),
-            ],
-        )
-        # results[0] = knowledge base hits
-        # results[1] = API response
-        # results[2] = cached value (or None if not found)
-        return combine_results(results)
-
-Each callable in the list must be an async function that accepts RunContext
-as its first argument (the standard Pydantic AI tool signature).
+        kb_hits, api_data = await run_tools_parallel(ctx, [
+            (search_knowledge_base, {"query": query, "top_k": 3}),
+            (fetch_external_api, {"q": query}),
+        ])
+        return combine(kb_hits, api_data)
 """
 
 from __future__ import annotations
@@ -72,43 +39,33 @@ async def run_tools_parallel(
     *,
     return_exceptions: bool = False,
 ) -> list[Any]:
-    """Run multiple tool functions concurrently using asyncio.gather.
+    """Run several tool functions at the same time and return all their results.
 
-    Each element in `tool_calls` is a (async_function, kwargs) pair.
-    The RunContext is automatically prepended as the first argument, so
-    your tool functions can still access agent dependencies normally.
+    `ctx` is passed as the first argument to every function, so they can
+    use `ctx.deps` as usual.
 
     Args:
-        ctx: The current agent run context (passed through to every tool).
-        tool_calls: List of (async_callable, kwargs_dict) pairs.
-            Each callable must accept ctx as its first positional argument.
-        return_exceptions: If True, exceptions are returned as values in the
-            result list instead of being raised.  Useful when some tools are
-            best-effort (e.g., cache lookup).  Defaults to False (first
-            exception propagates and cancels other tasks).
+        ctx: The current agent run context.
+        tool_calls: (async_function, keyword_arguments) pairs to run.
+        return_exceptions: If True, a failing function's exception is put in
+            the result list instead of being raised. Use it when some lookups
+            are optional, such as a cache. If False (default), the first
+            error is raised.
 
     Returns:
-        List of results in the same order as the input tool_calls list.
+        One result per call, in the same order as `tool_calls`.
 
-    Raises:
-        Exception: If any tool raises and return_exceptions=False (default).
-
-    Example with optional cache (won't crash if cache is unavailable):
+    Example:
         results = await run_tools_parallel(
             ctx,
-            [
-                (search_knowledge_base, {"query": query}),
-                (check_cache,           {"key": query}),
-            ],
+            [(search_knowledge_base, {"query": query}), (check_cache, {"key": query})],
             return_exceptions=True,
         )
-        kb_results = results[0]  # may raise if KB is down and return_exceptions=False
-        cached     = None if isinstance(results[1], Exception) else results[1]
+        cached = None if isinstance(results[1], Exception) else results[1]
     """
     if not tool_calls:
         return []
 
-    # Build a coroutine for each (fn, kwargs) pair, injecting ctx first
     coroutines: list[Coroutine[Any, Any, Any]] = [fn(ctx, **kwargs) for fn, kwargs in tool_calls]
 
     logger.debug(

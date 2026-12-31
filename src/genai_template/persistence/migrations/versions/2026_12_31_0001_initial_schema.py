@@ -1,8 +1,7 @@
 """Initial schema: the conversations, messages and prompt_versions tables.
 
-This first migration creates the three tables defined in
-persistence/models.py. It works on both Postgres (production) and SQLite
-(demo and tests).
+Creates the three tables defined in persistence/models.py. Works on both
+Postgres (production) and SQLite (demo and tests).
 
 Revision ID: 0001
 Revises:

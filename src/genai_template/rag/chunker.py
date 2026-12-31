@@ -1,62 +1,36 @@
-"""Text chunking — split documents into overlapping pieces for the vector store.
+"""Split a long document into small overlapping pieces (chunks).
 
-───────────────────────────────────────────────────────────────────────────────
-WHY CHUNKING MATTERS
-───────────────────────────────────────────────────────────────────────────────
-Embedding models have a token limit (typically 512-8192 tokens).  A long
-document like a PDF or a web page must be split into smaller pieces before
-embedding.  Those pieces — "chunks" — are what gets stored in the vector store
-and retrieved when a user asks a question.
+What it is:
+    Embedding models and LLM prompts can only take a limited amount of text,
+    measured in tokens (pieces of words; about 4 characters each). So a long
+    document is cut into chunks before it is stored. A search then returns the
+    few chunks that match a question, not the whole document.
 
-Good chunking directly impacts RAG quality:
-  • Chunks too large  → embeddings are diluted (low relevance scores)
-  • Chunks too small  → chunks lack context (LLM can't answer from them)
-  • No overlap        → questions spanning chunk boundaries get missed
-  • Good overlap      → each chunk shares some text with its neighbours,
-                        ensuring boundary content is always retrievable
+    Chunk size matters: too big and a chunk mixes many topics, so it matches
+    poorly; too small and it lacks the context the LLM needs. Overlap (repeating
+    a little text between neighbouring chunks) keeps a sentence that falls on a
+    boundary findable.
 
-───────────────────────────────────────────────────────────────────────────────
-STRATEGIES
-───────────────────────────────────────────────────────────────────────────────
-  fixed      — Split every chunk_size characters with overlap.  Fast,
-               predictable, works well for any document type.  Best default.
+When to use it:
+    Whenever you add a document to the vector store. Pick a strategy:
+    - "fixed" (default): cut every chunk_size characters. Predictable, works for
+      any text.
+    - "paragraph": cut at blank lines and group short paragraphs. Better for
+      prose such as articles and policies.
+    Good start: chunk_size=512, chunk_overlap=64 (overlap about 10-15% of size).
 
-  paragraph  — Split on paragraph boundaries (double newlines).  Produces
-               semantically coherent chunks for prose documents (articles,
-               policies, documentation).  Less predictable chunk sizes.
-
-───────────────────────────────────────────────────────────────────────────────
-CHOOSING CHUNK SIZE AND OVERLAP
-───────────────────────────────────────────────────────────────────────────────
-A good starting point:
-    chunk_size   = 512  characters (~128 tokens)
-    chunk_overlap = 64  characters (~16 tokens, ~12% of chunk)
-
-For technical documentation with code:
-    chunk_size   = 1024 (code blocks need more context)
-    chunk_overlap = 128
-
-For short FAQ-style documents:
-    chunk_size   = 256  (each answer fits in one chunk)
-    chunk_overlap = 32
-
-Rule of thumb: overlap should be 10-15% of chunk_size so boundary content
-is always covered by at least one chunk.
-
-───────────────────────────────────────────────────────────────────────────────
-USAGE
-───────────────────────────────────────────────────────────────────────────────
+How to use it:
     from genai_template.rag.chunker import chunk_document
 
-    chunks = chunk_document(
-        text="Long document text here...",
-        strategy="fixed",
-        chunk_size=512,
-        chunk_overlap=64,
-    )
-    for chunk in chunks:
-        print(f"Chunk {chunk.index}: {chunk.text[:80]}...")
-        print(f"  chars {chunk.char_start}-{chunk.char_end}, ~{chunk.token_estimate} tokens")
+    chunks = chunk_document(text, strategy="fixed", chunk_size=512, chunk_overlap=64)
+    docs = [c.to_document("policy.pdf") for c in chunks]
+    await vector_store.upsert(docs)
+
+How to change it:
+    Add a function that returns a list of Chunk objects, then add a branch for
+    it in chunk_document(). Also add the new name to the `strategy` Literal
+    here and to chunk_strategy in services/ingestion_service.py and
+    api/v1/ingest.py.
 """
 
 from __future__ import annotations
@@ -71,20 +45,17 @@ from genai_template.observability.logging import get_logger
 logger = get_logger(__name__)
 
 
-# ─── Chunk model ─────────────────────────────────────────────────────────────
 @dataclass
 class Chunk:
-    """A single text chunk ready for embedding and storage.
+    """One piece of a document, ready to be stored.
 
     Attributes:
-        text:           The actual text content of this chunk.
-        index:          Zero-based position of this chunk within the document.
-                        Useful for reconstructing document order.
-        char_start:     Character offset in the original document where this
-                        chunk begins.  Use for highlighting source passages.
-        char_end:       Character offset where this chunk ends (exclusive).
-        token_estimate: Approximate token count (4 chars ≈ 1 token).
-                        Use to check if a chunk fits within your model's limit.
+        text: The chunk's text.
+        index: Position of the chunk in the document, starting at 0.
+        char_start: Where the chunk starts in the original text (character
+            offset). Handy for highlighting the source passage.
+        char_end: Where the chunk ends (exclusive).
+        token_estimate: Rough token count (about 4 characters per token).
     """
 
     text: str
@@ -96,26 +67,21 @@ class Chunk:
     def to_document(
         self, source: str, extra_metadata: dict[str, Any] | None = None
     ) -> dict[str, Any]:
-        """Convert this chunk into a document dict ready for VectorStore.upsert().
+        """Return this chunk as a dict that VectorStore.upsert() accepts.
 
         Args:
-            source: The origin of the document (filename, URL, etc.).
-                    Stored as metadata so you can filter by source later.
-            extra_metadata: Any additional key-value pairs to store alongside
-                    the chunk (e.g. document title, author, section heading).
-                    They cannot replace the built-in fields (source,
-                    chunk_index, char_start, char_end, token_estimate).
-
-        Returns:
-            A dict with "content" and metadata fields that VectorStore.upsert()
-            accepts.
+            source: Where the document came from (file name, URL). The store
+                uses it to list and delete documents later.
+            extra_metadata: Extra fields to save with the chunk, such as a
+                title or author. They cannot replace the built-in fields
+                (source, chunk_index, char_start, char_end, token_estimate).
 
         Example:
             doc = chunk.to_document("policy.pdf", {"doc_type": "policy"})
             await vector_store.upsert([doc])
         """
-        # Extra metadata goes first, so it can never overwrite the fields
-        # below: "source" is what delete and re-ingest rely on.
+        # Extra metadata goes first so it can't overwrite the fields below;
+        # deleting and re-adding a document rely on "source".
         metadata: dict[str, Any] = {
             **(extra_metadata or {}),
             "source": source,
@@ -128,29 +94,18 @@ class Chunk:
         return {"content": self.text, **metadata}
 
 
-# ─── Strategy: fixed-size ────────────────────────────────────────────────────
 def chunk_fixed(
     text: str,
     chunk_size: int = 512,
     chunk_overlap: int = 64,
 ) -> list[Chunk]:
-    """Split text into fixed-size character chunks with overlap.
+    """Cut text into chunks of chunk_size characters that overlap a little.
 
-    This is the most reliable general-purpose chunking strategy.  It
-    produces a predictable number of chunks regardless of document structure.
+    Each chunk repeats the last chunk_overlap characters of the one before, so
+    text near a cut is in at least one whole chunk. Empty text gives [].
 
-    The overlap means each chunk shares `chunk_overlap` characters with
-    the previous chunk.  This ensures content near chunk boundaries can
-    always be found.
-
-    Args:
-        text:          The full document text to chunk.
-        chunk_size:    Target character length for each chunk.  Default 512.
-        chunk_overlap: How many characters to repeat at the start of each
-                       new chunk.  Default 64 (≈12% of chunk_size).
-
-    Returns:
-        List of Chunk objects in document order.  Returns [] for empty text.
+    Raises:
+        ValueError: If chunk_overlap is not smaller than chunk_size.
 
     Example:
         chunks = chunk_fixed("A very long document...", chunk_size=512, chunk_overlap=64)
@@ -167,13 +122,13 @@ def chunk_fixed(
     chunks: list[Chunk] = []
     start = 0
     index = 0
-    step = chunk_size - chunk_overlap  # how far to advance after each chunk
+    step = chunk_size - chunk_overlap
 
     while start < len(text):
         end = min(start + chunk_size, len(text))
         chunk_text = text[start:end].strip()
 
-        if chunk_text:  # skip whitespace-only chunks
+        if chunk_text:
             chunks.append(
                 Chunk(
                     text=chunk_text,
@@ -197,32 +152,17 @@ def chunk_fixed(
     return chunks
 
 
-# ─── Strategy: paragraph ─────────────────────────────────────────────────────
 def chunk_paragraphs(
     text: str,
     max_chunk_size: int = 1024,
     chunk_overlap: int = 0,
 ) -> list[Chunk]:
-    """Split text on paragraph boundaries (double newlines).
+    """Cut text at blank lines, so each chunk holds whole paragraphs.
 
-    Paragraphs are natural semantic units — each chunk corresponds to one
-    or more complete paragraphs, so the LLM gets coherent context.
-
-    Long paragraphs that exceed max_chunk_size are split using chunk_fixed()
-    to prevent oversized chunks.
-
-    Short consecutive paragraphs are merged together until they approach
-    max_chunk_size, so the store isn't flooded with 1-sentence chunks.
-
-    Args:
-        text:           The full document text to chunk.
-        max_chunk_size: Maximum characters per chunk.  Paragraphs longer than
-                        this are split further with chunk_fixed().  Default 1024.
-        chunk_overlap:  Characters of overlap when a paragraph has to be split
-                        internally with chunk_fixed().  Default 0.
-
-    Returns:
-        List of Chunk objects in document order.
+    Short paragraphs next to each other are joined until the next one would
+    pass max_chunk_size, so the store isn't filled with one-line chunks. A
+    paragraph longer than max_chunk_size is cut with chunk_fixed(), using
+    chunk_overlap.
 
     Example:
         chunks = chunk_paragraphs(article_text, max_chunk_size=800)
@@ -231,7 +171,6 @@ def chunk_paragraphs(
     if not text:
         return []
 
-    # Split into raw paragraphs on double (or more) newlines
     raw_paragraphs = re.split(r"\n{2,}", text)
     paragraphs = [p.strip() for p in raw_paragraphs if p.strip()]
 
@@ -240,14 +179,14 @@ def chunk_paragraphs(
 
     chunks: list[Chunk] = []
     index = 0
-    current_pos = 0  # track character position in original text
+    current_pos = 0
 
-    # Buffer: accumulate short paragraphs until we hit max_chunk_size
+    # Short paragraphs collect here until adding one more would be too long.
     buffer_text = ""
     buffer_start = 0
 
     def _flush_buffer(buf_text: str, buf_start: int) -> list[Chunk]:
-        """Emit one chunk from the accumulated buffer."""
+        """Turn the collected paragraphs into one chunk."""
         nonlocal index
         if not buf_text.strip():
             return []
@@ -262,19 +201,19 @@ def chunk_paragraphs(
         return [chunk]
 
     for para in paragraphs:
-        # Find character position of this paragraph in the original text
+        # Find where the paragraph starts. Searching from the previous one's end
+        # keeps a repeated paragraph from matching an earlier copy.
         para_start = text.find(para, current_pos)
         if para_start == -1:
             para_start = current_pos
         current_pos = para_start + len(para)
 
         if len(para) > max_chunk_size:
-            # Flush the buffer first, then split this long paragraph
+            # Save the collected paragraphs first to keep chunks in order.
             if buffer_text:
                 chunks.extend(_flush_buffer(buffer_text, buffer_start))
                 buffer_text = ""
 
-            # Split the oversized paragraph with fixed chunking
             sub_chunks = chunk_fixed(para, chunk_size=max_chunk_size, chunk_overlap=chunk_overlap)
             for sub in sub_chunks:
                 sub.index = index
@@ -284,21 +223,20 @@ def chunk_paragraphs(
                 index += 1
 
         elif len(buffer_text) + len(para) + 2 > max_chunk_size:
-            # Adding this paragraph would overflow — flush and start fresh
+            # Too long with this paragraph added (+2 for the blank line between):
+            # save what we have and start a new chunk with this paragraph.
             if buffer_text:
                 chunks.extend(_flush_buffer(buffer_text, buffer_start))
             buffer_text = para
             buffer_start = para_start
 
         else:
-            # Accumulate into buffer
             if buffer_text:
                 buffer_text += "\n\n" + para
             else:
                 buffer_text = para
                 buffer_start = para_start
 
-    # Flush any remaining buffer
     if buffer_text:
         chunks.extend(_flush_buffer(buffer_text, buffer_start))
 
@@ -311,32 +249,26 @@ def chunk_paragraphs(
     return chunks
 
 
-# ─── Dispatcher ──────────────────────────────────────────────────────────────
 def chunk_document(
     text: str,
     strategy: Literal["fixed", "paragraph"] = "fixed",
     chunk_size: int = 512,
     chunk_overlap: int = 64,
 ) -> list[Chunk]:
-    """Split a document into chunks using the specified strategy.
+    """Split a document into chunks with the chosen strategy.
 
-    This is the main entry point for the chunker.  The IngestionService
-    calls this function — you rarely need to call the individual strategy
-    functions directly.
+    This is the function to call; IngestionService uses it. Empty text gives [].
 
     Args:
-        text:          Full document text.
-        strategy:      "fixed" (default) or "paragraph".
-                       See module docstring for guidance on which to choose.
-        chunk_size:    Target characters per chunk (fixed strategy) or maximum
-                       characters per paragraph group (paragraph strategy).
-        chunk_overlap: Overlap between consecutive chunks in characters.
-
-    Returns:
-        Ordered list of Chunk objects ready for embedding and upsert.
+        text: The whole document text.
+        strategy: "fixed" or "paragraph" (see the top of this file).
+        chunk_size: Characters per chunk ("fixed") or the most characters per
+            chunk ("paragraph").
+        chunk_overlap: Characters repeated between neighbouring chunks.
 
     Raises:
-        ValueError: If strategy is not recognised.
+        ValueError: If strategy is unknown, or chunk_overlap is not smaller
+            than chunk_size.
 
     Example:
         chunks = chunk_document(pdf_text, strategy="paragraph", chunk_size=800)

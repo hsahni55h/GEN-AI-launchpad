@@ -1,24 +1,11 @@
-"""When to retry a failed LLM call, and how long to wait between tries.
+"""Decide when a failed LLM call is retried, and how long to wait in between.
 
-Some failures are worth retrying: a brief network blip, a request that timed
-out, a provider that is overloaded (HTTP 5xx) or asks us to slow down (HTTP 429).
-Others are not: a bad API key (401), a missing model (404) or an invalid
-request (400) will fail the exact same way however often you try, so they are
-never retried.
-
-Between tries we wait longer each time (exponential backoff: about 0.5s, 1s,
-2s, ...), plus a small random extra (jitter), so many callers retrying at once
-don't all hit the provider again at the same moment.
-
-This is applied to every LLM call by ReliableModel (llm/reliable_model.py),
-using LLM__MAX_RETRIES. To retry another kind of call (for example a real
-vector store), reuse the same policy:
-
-    async for attempt in retry_policy(max_retries=3):
-        with attempt:
-            results = await client.search(...)
-
-and, if needed, change is_transient() to recognise that service's errors.
+Temporary failures are retried: timeouts, network errors, HTTP 408, 429 (too
+many requests) and 5xx (server errors). Others, like a bad API key (401),
+would fail the same way again, so they fail at once. The wait grows each
+time (about 0.5s, 1s, 2s...) plus a small random extra, so many callers
+don't retry at the same moment. ReliableModel uses this for every LLM call;
+you can reuse retry_policy() for other calls too (see its example).
 """
 
 from __future__ import annotations
@@ -37,16 +24,15 @@ from genai_template.observability.logging import get_logger
 
 logger = get_logger(__name__)
 
-# HTTP status codes that mean "try again later": request timeout, too many
-# requests, and every server-side (5xx) error.
+# "Try again later" codes besides 5xx: 408 request timeout, 429 too many requests.
 _RETRY_STATUS_CODES = {408, 429}
 
 
 def is_transient(exc: BaseException) -> bool:
     """Return True if a failed call might work when tried again.
 
-    Retried: timeouts, connection problems, HTTP 408, 429 and 5xx.
-    Not retried: every other HTTP 4xx and anything else (e.g. bugs).
+    True for timeouts, connection problems and HTTP 408, 429 and 5xx. False
+    for every other HTTP 4xx and anything else (for example a bug).
     """
     if isinstance(exc, ModelHTTPError):
         return exc.status_code in _RETRY_STATUS_CODES or exc.status_code >= 500
@@ -57,7 +43,7 @@ def is_transient(exc: BaseException) -> bool:
 
 
 def _log_retry(retry_state: RetryCallState) -> None:
-    """Log each retry, so retries are visible instead of silent."""
+    """Log a warning before each retry, so retries are never silent."""
     exc = retry_state.outcome.exception() if retry_state.outcome else None
     logger.warning(
         "Retrying LLM call",
@@ -68,17 +54,22 @@ def _log_retry(retry_state: RetryCallState) -> None:
 
 
 def retry_policy(max_retries: int, base_delay: float = 0.5) -> AsyncRetrying:
-    """Build a retry loop for one call: up to `max_retries` extra tries.
+    """Build a retry loop that runs one call up to `max_retries` extra times.
 
     Args:
         max_retries: How many times to try again after the first failure
-            (LLM__MAX_RETRIES). 0 = try once, never retry.
-        base_delay: Seconds to wait before the first retry; doubled each
+            (LLM__MAX_RETRIES). 0 means try once and never retry.
+        base_delay: Seconds to wait before the first retry. It doubles each
             time, up to 20 seconds. Tests pass 0 so they don't wait.
 
     Returns:
-        A tenacity AsyncRetrying. If every try fails, the last error is
-        raised as it is (not wrapped), so callers can translate it.
+        A tenacity AsyncRetrying loop. If every try fails, the last error is
+        raised unchanged, so the caller can translate it.
+
+    Example:
+        async for attempt in retry_policy(max_retries=3):
+            with attempt:
+                results = await client.search(query)
     """
     return AsyncRetrying(
         stop=stop_after_attempt(max_retries + 1),
