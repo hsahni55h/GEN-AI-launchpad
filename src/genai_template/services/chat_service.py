@@ -75,8 +75,7 @@ class ChatService:
             # Resolve or create the conversation. Passing the first message lets
             # create_conversation() auto-title it, e.g. "What is the refund
             # policy?" becomes the conversation's title.
-            is_new_conversation = conversation_id is None
-            if is_new_conversation:
+            if conversation_id is None:
                 conversation_id = await self._conversation_manager.create_conversation(
                     user_id=user_id,
                     first_message=message,

@@ -136,7 +136,7 @@ class OrchestrateService:
             result = await self._orchestrator.route(
                 message=message,
                 deps=deps,
-                message_history=history,  # type: ignore[arg-type]
+                message_history=history,
                 fallback_agent=fallback_agent,
             )
             latency_ms = int((time.perf_counter() - start_time) * 1000)
@@ -213,7 +213,7 @@ class OrchestrateService:
                 message=message,
                 deps=deps,
                 agent_names=agent_names,
-                message_history=history,  # type: ignore[arg-type]
+                message_history=history,
             )
             latency_ms = int((time.perf_counter() - start_time) * 1000)
 

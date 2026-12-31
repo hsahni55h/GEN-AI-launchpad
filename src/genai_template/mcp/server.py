@@ -72,7 +72,7 @@ HOW TO ADD MORE TOOLS
 Use the @mcp.tool() decorator.  The function's docstring becomes the tool
 description that clients (and LLMs) see.
 
-    @mcp.tool()
+    @mcp.tool()  # type: ignore[untyped-decorator]
     async def my_new_tool(param: str) -> str:
         \"\"\"One-sentence description of what this tool does.\"\"\"
         # Implementation here
@@ -227,8 +227,10 @@ def _register_tools(mcp: Any, settings: Any, container: Any) -> None:
     """
 
     # ── Tool 1: chat ─────────────────────────────────────────────────────────
+    # The MCP library's decorators have loose type hints, so mypy needs the
+    # "type: ignore[untyped-decorator]" on each one. It changes nothing at runtime.
 
-    @mcp.tool()
+    @mcp.tool()  # type: ignore[untyped-decorator]
     async def chat(message: str) -> str:
         """Send a message to the AI assistant and get a response.
 
@@ -256,7 +258,7 @@ def _register_tools(mcp: Any, settings: Any, container: Any) -> None:
             # Build a fresh agent for this call (stateless — no conversation history)
             # To add conversation history: accept conversation_id, load from DB/Redis
             model = build_model(settings.llm)
-            agent: Agent[None, QAAnswer] = Agent(  # type: ignore[assignment]
+            agent: Agent[None, QAAnswer] = Agent(
                 model,
                 output_type=QAAnswer,
                 system_prompt=(
@@ -280,7 +282,7 @@ def _register_tools(mcp: Any, settings: Any, container: Any) -> None:
 
     # ── Tool 2: search_knowledge_base ────────────────────────────────────────
 
-    @mcp.tool()
+    @mcp.tool()  # type: ignore[untyped-decorator]
     async def search_knowledge_base(query: str, top_k: int = 5) -> str:
         """Search the knowledge base for documents relevant to a query.
 
@@ -347,7 +349,7 @@ def _register_resources(mcp: Any, settings: Any) -> None:
 
     # ── Resource: conversation history ───────────────────────────────────────
 
-    @mcp.resource("conversation://{conversation_id}")
+    @mcp.resource("conversation://{conversation_id}")  # type: ignore[untyped-decorator]
     async def get_conversation(conversation_id: str) -> str:
         """Read the message history of a conversation.
 

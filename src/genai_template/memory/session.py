@@ -66,7 +66,7 @@ class Session(BaseModel):
     )
 
     # ─── Computed Properties ─────────────────────────────────────────────────
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def total_estimated_tokens(self) -> int:
         """Estimated total tokens across all messages in this session.
@@ -80,13 +80,13 @@ class Session(BaseModel):
         """
         return estimate_messages_tokens(self.messages)
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def message_count(self) -> int:
         """Number of messages in this session."""
         return len(self.messages)
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def has_summary(self) -> bool:
         """True if the session starts with a rolling summary message.
