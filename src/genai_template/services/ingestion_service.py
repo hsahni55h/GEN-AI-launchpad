@@ -1,41 +1,23 @@
-"""Ingestion service — the full RAG ingestion pipeline: chunk, embed, store.
+"""Ingestion service: adds documents to the knowledge base so agents can find them.
 
-This service takes raw text and turns it into searchable knowledge-base entries,
-in three steps:
+What it is:
+    The RAG (retrieval-augmented generation) ingestion steps: split the text
+    into chunks (small overlapping pieces), turn each chunk into an embedding
+    (a list of numbers that captures its meaning), and save both in the
+    vector store. Re-ingesting the same source replaces its old chunks.
 
-1. chunk_document() splits the text into overlapping chunks
-2. embedder.embed_batch() converts every chunk's text into a vector, in one batched call
-3. vector_store.upsert() stores the chunks, their vectors, and any metadata
+When to use it:
+    Behind POST /ingest, or from your own scripts. It takes text only and
+    never reads files by path, so callers can't read files on the server.
+    Turn a PDF or DOCX into plain text first.
 
-Example — ingesting a document, then asking about it:
-
-    result = await ingestion_service.ingest_text(
-        text="Our refund policy allows returns within 30 days of purchase...",
-        source="refund_policy.txt",
-        metadata={"doc_type": "policy", "version": "2024"},
-    )
-    print(f"Stored {result.chunk_count} chunks with IDs: {result.document_ids}")
-
-    # Later, a question about this document (via the /chat endpoint) reaches the
-    # QA agent, which calls search_knowledge_base() — that's what actually
-    # queries the vector store and finds these chunks.
-
-The service only accepts text. It never reads files from the server's disk by
-path, because a caller could then read any file the server can see. To ingest
-a PDF, DOCX or other file, turn it into plain text first and pass that text to
-ingest_text().
-
-Deleting a document removes every chunk stored under its source name:
+How to use it:
+    result = await ingestion_service.ingest_text(text, source="refund_policy.txt")
     await ingestion_service.delete_document("refund_policy.txt")
-To update a document, just re-ingest it with the same source — that replaces
-the old chunks.
 
-How re-ingesting avoids duplicates: each chunk's id is made from its source
-and its position (chunk_id("policy.txt", 0) is always the same id). So
-ingesting the same source again overwrites the same ids instead of adding new
-ones. If the new version has fewer chunks, the leftover old ones are deleted.
-Delete and list ask the vector store by the "source" metadata field, so they
-work after a restart and from any app instance.
+How to change it:
+    Change the chunking in rag/chunker.py, the embedding model in
+    rag/embedder.py, and the store in containers.py.
 """
 
 from __future__ import annotations
@@ -59,23 +41,21 @@ logger = get_logger(__name__)
 def chunk_id(source: str, index: int) -> str:
     """Return the fixed id of chunk number `index` of `source`.
 
-    The same source and index always give the same id (a UUID5, i.e. a hash
-    of the text "source + index"), which is what makes re-ingesting a
-    document replace its chunks rather than add a second copy.
+    The same source and index always give the same id (a UUID5: an id made
+    by hashing a text), so re-ingesting a document overwrites its chunks
+    instead of adding a second copy.
     """
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"{source}\n{index}"))
 
 
-# Result model
 @dataclass
 class IngestedDocument:
-    """Result of a successful ingestion call.
+    """What ingest_text() returns.
 
     Attributes:
-        source:       The identifier you passed as `source` (filename, URL, etc.)
-        chunk_count:  How many chunks were created and stored.
-        document_ids: Vector store IDs for each stored chunk.
-                      Use these with vector_store.delete() for fine-grained removal.
+        source: The `source` you passed in (file name, URL, ...).
+        chunk_count: How many chunks were saved.
+        document_ids: The id of each saved chunk in the vector store.
     """
 
     source: str
@@ -83,12 +63,11 @@ class IngestedDocument:
     document_ids: list[str] = field(default_factory=list)
 
 
-# Service
 class IngestionService:
-    """Orchestrates the full RAG ingestion pipeline: chunk → embed → upsert.
+    """Chunk, embed and save documents in the vector store; also delete and list them.
 
-    Instantiated as a Singleton in the DI container so the embedder client
-    is reused across requests (avoids re-authenticating on every ingest).
+    containers.py creates one and shares it, so the embedding client is
+    reused across requests. It keeps no state of its own.
     """
 
     def __init__(
@@ -96,15 +75,10 @@ class IngestionService:
         vector_store: VectorStore,
         embedder: EmbeddingService,
     ) -> None:
-        """
-        Args:
-            vector_store: Where to store the embedded chunks.
-            embedder:     The embedding service that converts text to vectors.
-        """
+        """Keep the vector store and the embedding service."""
         self._vector_store = vector_store
         self._embedder = embedder
 
-    # Ingest raw text
     async def ingest_text(
         self,
         text: str,
@@ -115,30 +89,35 @@ class IngestionService:
         chunk_size: int = 512,
         chunk_overlap: int = 64,
     ) -> IngestedDocument:
-        """Ingest a text string into the vector store.
-
-        This is the main ingestion entry point.  It chunks the text, embeds
-        all chunks in one batched API call, and upserts everything.
+        """Split, embed and save a document's text, replacing any older version.
 
         Args:
-            text:           The full document text to ingest.
-            source:         A human-readable identifier (filename, URL, doc title).
-                            Used for filtering and deletion.  Must be unique per
-                            logical document — re-ingesting the same source
-                            replaces the previous version.
-            metadata:       Extra key-value pairs stored with every chunk.
-                            Example: {"doc_type": "policy", "author": "Legal"}
-            chunk_strategy: How to split the text.
-                            "fixed" (default) — fixed character size with overlap.
-                            "paragraph" — split on paragraph boundaries.
-            chunk_size:     Target chunk size in characters.  Default 512 (~128 tokens).
-            chunk_overlap:  Overlap between consecutive chunks.  Default 64 (~16 tokens).
+            text: The full document text.
+            source: A unique name for the document (file name, URL, title).
+                Re-ingesting the same source replaces the old version; it is
+                also how you delete the document later.
+            metadata: Extra values saved with every chunk, e.g.
+                {"doc_type": "policy"}.
+            chunk_strategy: "fixed" cuts every `chunk_size` characters with
+                overlap; "paragraph" cuts at paragraph breaks.
+            chunk_size: Target chunk size in characters (512 is about 128
+                tokens; a token is a piece of a word).
+            chunk_overlap: Characters shared by neighbouring chunks, so a
+                sentence cut in two is still found.
 
         Returns:
-            IngestedDocument with source, chunk_count, and document_ids.
+            The source, the number of chunks and their ids.
 
         Raises:
-            ValueError: If text is empty.
+            ValueError: `text` is empty.
+            VectorStoreError: The vector store failed (the API answers 502).
+
+        Example:
+            result = await ingestion_service.ingest_text(
+                "Refunds within 30 days...", source="refund_policy.txt",
+                metadata={"doc_type": "policy"},
+            )
+            print(result.chunk_count)
         """
         if not text or not text.strip():
             raise ValueError("Cannot ingest empty text.")
@@ -146,7 +125,6 @@ class IngestionService:
         with start_span("ingestion_service.ingest_text", {"source": source}):
             logger.info("Starting ingestion", source=source, text_length=len(text))
 
-            # Step 1 — Chunk
             chunks = chunk_document(
                 text,
                 strategy=chunk_strategy,
@@ -160,26 +138,24 @@ class IngestionService:
 
             logger.info("Text chunked", source=source, chunk_count=len(chunks))
 
-            # Step 2 — Embed all chunks in one batched API call
+            # One batched call for all chunks is faster than one call per chunk.
             chunk_texts = [chunk.text for chunk in chunks]
             embeddings = await self._embedder.embed_batch(chunk_texts)
 
-            # Step 3 — Build document dicts for upsert
             extra_meta = metadata or {}
             documents = []
             for chunk, embedding in zip(chunks, embeddings, strict=True):
                 doc = chunk.to_document(source=source, extra_metadata=extra_meta)
                 doc["id"] = chunk_id(source, chunk.index)  # same id on every re-ingest
-                doc["embedding"] = embedding  # attach the vector
+                doc["embedding"] = embedding
                 documents.append(doc)
 
-            # Steps 4 and 5 talk to the store; a failure there becomes a
-            # VectorStoreError (502) instead of an unexplained 500.
+            # A store failure becomes a VectorStoreError (502), not an
+            # unexplained 500.
             with vector_store_errors():
-                # Step 4 — Upsert into vector store (overwrites an earlier version)
                 ids = await self._vector_store.upsert(documents)
 
-                # Step 5 — If an earlier version had more chunks, drop the extra ones
+                # If the older version had more chunks, delete the leftover ones.
                 await self._vector_store.delete_by_source(source, keep_ids=set(ids))
 
             logger.info(
@@ -191,19 +167,11 @@ class IngestionService:
 
             return IngestedDocument(source=source, chunk_count=len(chunks), document_ids=ids)
 
-    # Delete
     async def delete_document(self, source: str) -> int:
-        """Delete all chunks belonging to a document source.
+        """Delete every chunk saved under `source` and return how many were deleted.
 
-        Asks the vector store for every chunk whose "source" metadata matches,
-        so it works even if the document was ingested by another app
-        instance or before a restart.
-
-        Args:
-            source: The source identifier used when the document was ingested.
-
-        Returns:
-            Number of chunks deleted.  Returns 0 if source not found.
+        It asks the vector store itself, so it works after a restart and from
+        any copy of the app. Returns 0 if the source is unknown.
         """
         with vector_store_errors():
             removed = await self._vector_store.delete_by_source(source)
@@ -214,10 +182,10 @@ class IngestionService:
         return removed
 
     async def list_sources(self) -> list[str]:
-        """Return the sources of all documents in the knowledge base, sorted.
+        """Return the source names of all documents in the knowledge base, sorted.
 
-        Read from the vector store itself, so it is as lasting as the store
-        (the in_memory store forgets everything on restart).
+        Read from the vector store, so the in-memory store forgets them on
+        restart.
         """
         with vector_store_errors():
             return await self._vector_store.list_sources()

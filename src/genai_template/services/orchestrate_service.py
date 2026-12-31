@@ -1,39 +1,24 @@
-"""Orchestrate service — sits between the /chat/orchestrate endpoint and the
-multi-agent orchestrator.
+"""Orchestrate service: runs a chat turn through the multi-agent orchestrator.
 
-This mirrors ChatService almost exactly: it handles the conversation, session
-history, and dependency wiring so that the API layer stays HTTP-only and the
-orchestrator stays free of any database/Redis logic. The only difference is
-what it calls to get an answer — AgentOrchestrator.route() or .fan_out()
-instead of a single agent.
+What it is:
+    Like ChatService, but the answer comes from AgentOrchestrator: route()
+    lets a router pick one specialist agent, fan_out() runs several at once.
+    It loads and saves the conversation, so the orchestrator never touches
+    the database. History is loaded and saved as text only: each turn may be
+    answered by a different agent with different tools, and replaying one
+    agent's tool calls to another confuses it (some providers reject it).
 
-For every message, it:
-1. Picks the conversation: the one passed in, or a new id (same as ChatService)
-2. Loads message history via ConversationManager, as text only. Each turn
-   may be answered by a different agent with different tools, so replaying
-   one agent's tool calls to another would confuse it (and some providers
-   reject it). Turns are saved as text only for the same reason.
-3. Builds AgentDeps
-4. Calls AgentOrchestrator.route() or .fan_out()
-5. Only if that succeeded: saves the user message and the reply together
-   (a new conversation is created in the same step, titled from the first
-   message)
-6. Returns the result to the API handler
+When to use it:
+    Behind POST /chat/orchestrate and POST /chat/fan-out, or whenever more
+    than one agent may answer.
 
-To add a new orchestration mode (e.g. a fallback that only fans out when the
-router's confidence is low), add a method here that composes route() and
-fan_out() however you need:
+How to use it:
+    conversation_id, result = await orchestrate_service.chat("Where is my invoice?", "alice")
+    print(result.agent_name, result.to_text())
 
-    async def chat_with_fallback(self, message, user_id, conversation_id=None):
-        result = await self.chat(message, user_id, conversation_id)
-        if result.routing.confidence < 0.7:
-            # Low confidence — get a second opinion from all agents
-            fan_result = await self._orchestrator.fan_out(
-                message=message,
-                deps=...,
-                agent_names=list(self._orchestrator._agents),
-            )
-        return result
+How to change it:
+    Add a method that combines route() and fan_out() as you need, for
+    example: call fan_out() only when result.routing.confidence is low.
 """
 
 from __future__ import annotations
@@ -63,11 +48,9 @@ logger = get_logger(__name__)
 
 
 class OrchestrateService:
-    """Orchestrates multi-agent interactions — the bridge between HTTP and the
-    AgentOrchestrator.
+    """Run chat turns through the AgentOrchestrator and save them.
 
-    Instantiated by the DI container as a Factory (new instance per request)
-    so there's no shared mutable state between requests.
+    containers.py builds a new one for each request.
     """
 
     def __init__(
@@ -77,13 +60,7 @@ class OrchestrateService:
         prompt_store: CompositePromptStore,
         vector_store: VectorStore,
     ) -> None:
-        """
-        Args:
-            orchestrator: The AgentOrchestrator singleton (router + registry).
-            conversation_manager: Handles conversation persistence and history.
-            prompt_store: YAML/DB prompt store for dynamic system prompts.
-            vector_store: Vector database for retrieval-augmented generation.
-        """
+        """Keep the orchestrator and the stores the agents need."""
         self._orchestrator = orchestrator
         self._conversation_manager = conversation_manager
         self._prompt_store = prompt_store
@@ -97,38 +74,31 @@ class OrchestrateService:
         fallback_agent: str | None = None,
         metadata: dict[str, object] | None = None,
     ) -> tuple[uuid.UUID, OrchestratorResult]:
-        """Route the message to the best specialist agent and persist the exchange.
-
-        This is the primary entry point for the /chat/orchestrate endpoint.
+        """Let the router pick one agent to answer, and save the question and reply.
 
         Args:
-            message: User's message.
-            user_id: Authenticated user identifier.
-            conversation_id: Existing conversation UUID, or None to create one.
-            fallback_agent: Agent name to use if the router returns an unknown
-                key.  Pass the name of your most general-purpose agent, e.g.
-                "qa".  If None and routing fails, an AgentRoutingError (502)
-                is raised.
-            metadata: Optional extra data from the request. Saved on the
-                conversation and merged with earlier turns' metadata.
+            message: The user's message.
+            user_id: The signed-in user.
+            conversation_id: The conversation to continue, or None to start one.
+            fallback_agent: Agent to use if the router names an unknown agent,
+                e.g. "qa". If None, that case raises AgentRoutingError (502).
+            metadata: Extra request data to save on the conversation.
 
         Returns:
-            A (conversation_id, OrchestratorResult) tuple. conversation_id is the
-            real ID this exchange was saved under — a freshly created one if none
-            was passed in. OrchestratorResult contains:
-              - routing: IntentClassification (intent, delegate_to, confidence, reasoning)
-              - agent_name: Which specialist ran
-              - output: The specialist's structured result (e.g. QAAnswer)
+            (conversation_id, result). conversation_id is the id the turn was
+            saved under (new if you passed None). result has `routing` (the
+            router's decision), `agent_name` and `output`.
+
+        Example:
+            conversation_id, result = await service.chat("Hi", "alice", fallback_agent="qa")
         """
         with start_span("orchestrate_service.chat", {"user_id": user_id}):
             conversation_id, is_new, deps = await self._prepare(user_id, conversation_id)
-            # Text only: the router and the specialists each have their own
-            # tools, so no agent should get another agent's tool calls.
+            # Text only: no agent should get another agent's tool calls.
             history: list[ModelMessage] = []
             if not is_new:
                 history = await self._conversation_manager.load(conversation_id, text_only=True)
 
-            # Route to the best specialist agent
             started_at = datetime.now(UTC)
             start_time = time.perf_counter()
             result = await self._orchestrator.route(
@@ -140,8 +110,7 @@ class OrchestrateService:
             )
             latency_ms = int((time.perf_counter() - start_time) * 1000)
 
-            # Save the question and the specialist's answer together. If
-            # routing or the specialist failed, we never get here.
+            # Saved only after routing and the specialist succeeded.
             await self._conversation_manager.save_turn(
                 conversation_id,
                 user_message=message,
@@ -163,7 +132,6 @@ class OrchestrateService:
 
             return conversation_id, result
 
-    # Fan-out
     async def fan_out(
         self,
         message: str,
@@ -171,28 +139,21 @@ class OrchestrateService:
         agent_names: list[str],
         conversation_id: uuid.UUID | None = None,
     ) -> tuple[uuid.UUID, FanOutResult]:
-        """Dispatch the message to multiple agents in parallel and collect all results.
-
-        Use this when you need responses from more than one agent simultaneously,
-        e.g., running a summariser and a compliance checker at the same time.
+        """Send the message to several agents at once, and save one combined reply.
 
         Args:
-            message: User's message, broadcast to every agent.
-            user_id: Authenticated user identifier.
-            agent_names: List of agent keys to invoke (must be in the registry).
-            conversation_id: Existing conversation UUID, or None to create one.
+            message: The user's message, given to every agent.
+            user_id: The signed-in user.
+            agent_names: Names of the agents to run.
+            conversation_id: The conversation to continue, or None to start one.
 
         Returns:
-            A (conversation_id, FanOutResult) tuple. conversation_id is the real
-            ID this exchange was saved under — a freshly created one if none was
-            passed in. FanOutResult contains:
-              - results: dict[agent_name, structured_output] for successful agents
-              - errors:  dict[agent_name, error_message] for failed agents
+            (conversation_id, result). result.results holds each successful
+            agent's output and result.errors each failed agent's message.
         """
         with start_span("orchestrate_service.fan_out", {"user_id": user_id}):
             conversation_id, is_new, deps = await self._prepare(user_id, conversation_id)
-            # Text only: each agent has its own tools, so the earlier tool
-            # calls of one agent must not be replayed to another.
+            # Text only: no agent should get another agent's tool calls.
             history: list[ModelMessage] = []
             if not is_new:
                 history = await self._conversation_manager.load(conversation_id, text_only=True)
@@ -231,14 +192,13 @@ class OrchestrateService:
     async def _prepare(
         self, user_id: str, conversation_id: uuid.UUID | None
     ) -> tuple[uuid.UUID, bool, AgentDeps]:
-        """Pick the conversation id and build AgentDeps.
+        """Return (conversation_id, is_new, deps) for a run.
 
-        Returns (conversation_id, is_new, deps). A new conversation only gets
-        an id here; save_turn() creates it later, together with its first
-        messages, so a failed first turn leaves nothing behind.
+        A new conversation only gets an id here; save_turn() creates it with
+        its first messages, so a failed first turn leaves nothing behind.
 
         Raises:
-            ConversationNotFoundError: conversation_id is unknown or belongs
+            ConversationNotFoundError: The conversation is unknown or belongs
                 to another user (the API answers 404).
         """
         is_new = conversation_id is None
@@ -255,15 +215,11 @@ class OrchestrateService:
         return conversation_id, is_new, deps
 
 
-# Internal helpers
 def _summarise_fan_out(results: dict[str, Any], errors: dict[str, str]) -> str:
-    """Turn fan-out results into one readable block of text, for storing in history.
+    """Join the fan-out answers into one text, saved as the assistant's turn.
 
-    This text is what gets saved as the conversation's "assistant" turn so future
-    messages have context on what happened. It's not what's returned to the API
-    caller — that gets the full FanOutResult with each agent's real, structured output.
-
-    Each agent's text comes from its output's to_text() (see agents/base.py).
+    This is only for the history, so later turns know what was said. The API
+    caller still gets the full FanOutResult.
     """
     parts: list[str] = []
     for name, output in results.items():
