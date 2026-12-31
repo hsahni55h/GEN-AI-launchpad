@@ -95,7 +95,7 @@ from genai_template.memory.conversation_repo import ConversationRepo
 from genai_template.memory.manager import ConversationManager
 from genai_template.memory.session_cache import SessionCache
 from genai_template.persistence.database import create_engine, create_session_factory
-from genai_template.prompts.composite import CompositePromptStore
+from genai_template.prompts.composite import build_prompt_store
 from genai_template.prompts.db_store import DbPromptStore
 from genai_template.prompts.yaml_store import YamlPromptStore
 from genai_template.rag.embedder import build_embedder
@@ -255,10 +255,13 @@ class ApplicationContainer(containers.DeclarativeContainer):
         session_factory=db_session_factory,
     )
 
+    # Database prompts are only used when PROMPT_STORE__DB_ENABLED=true;
+    # otherwise the database is never asked for prompts.
     prompt_store = providers.Singleton(
-        CompositePromptStore,
+        build_prompt_store,
         yaml_store=yaml_prompt_store,
         db_store=db_prompt_store,
+        db_enabled=settings.provided.prompt_store.db_enabled,
     )
 
     # ─── LLM Model ───────────────────────────────────────────────────────────
