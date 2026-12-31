@@ -335,13 +335,14 @@ class ApplicationContainer(containers.DeclarativeContainer):
         SessionCache,
         redis_client=redis_client,
         ttl_seconds=settings.provided.redis.session_ttl_seconds,
-        max_messages=settings.provided.redis.max_cached_messages,
+        max_messages=settings.provided.memory.history_limit,
     )
 
     conversation_manager = providers.Singleton(
         ConversationManager,
         conversation_repo=conversation_repo,
         session_cache=session_cache,
+        history_limit=settings.provided.memory.history_limit,
     )
 
     # ─── Services ────────────────────────────────────────────────────────────

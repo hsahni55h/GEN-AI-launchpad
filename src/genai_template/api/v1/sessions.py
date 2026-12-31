@@ -8,6 +8,10 @@ exactly like one that does not exist (404).
     GET    /sessions/{id}               one conversation
     GET    /sessions/{id}/messages      its messages, oldest first
     DELETE /sessions/{id}               delete it and its messages
+
+Messages that were folded into a summary (see summarize_if_needed() in
+memory/manager.py) are never deleted. The messages endpoint still returns
+them, with "archived": true, so a UI can show the full chat or hide them.
 """
 
 from __future__ import annotations
@@ -27,22 +31,32 @@ router = APIRouter(prefix="/sessions", tags=["sessions"])
 
 # ─── Response Models ─────────────────────────────────────────────────────────
 class SessionResponse(BaseModel):
-    """Conversation session summary."""
+    """Conversation session summary.
+
+    updated_at is the time of the latest message. metadata is what the chat
+    requests sent in their "metadata" field, merged over all turns.
+    """
 
     id: uuid.UUID
     user_id: str
     title: str | None
     created_at: str
     updated_at: str
+    metadata: dict[str, object] | None = None
 
 
 class MessageResponse(BaseModel):
-    """A single message in a conversation."""
+    """A single message in a conversation.
+
+    archived is True for an old message that a summary now stands in for;
+    the model no longer sees it, but it is kept and shown here.
+    """
 
     id: uuid.UUID
     role: str
     content: str
     created_at: str
+    archived: bool = False
 
 
 # ─── Dependency helper ───────────────────────────────────────────────────────
@@ -74,6 +88,7 @@ def _to_response(conversation: Conversation) -> SessionResponse:
         title=conversation.title,
         created_at=str(conversation.created_at),
         updated_at=str(conversation.updated_at),
+        metadata=conversation.metadata_,
     )
 
 
@@ -122,15 +137,19 @@ async def get_session_messages(
     user: CurrentUser,
     repo: ConversationRepo = Depends(get_conversation_repo),
 ) -> list[MessageResponse]:
-    """Get the messages of a conversation (the newest 50, oldest first)."""
+    """Get the messages of a conversation (the newest 50, oldest first).
+
+    Archived messages are included and marked with "archived": true.
+    """
     await _get_owned_conversation(repo, session_id, user)
-    messages = await repo.get_messages(session_id)
+    messages = await repo.get_messages(session_id, include_archived=True)
     return [
         MessageResponse(
             id=msg.id,
             role=msg.role,
             content=msg.content,
             created_at=str(msg.created_at),
+            archived=msg.archived,
         )
         for msg in messages
     ]

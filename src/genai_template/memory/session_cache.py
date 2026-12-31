@@ -47,7 +47,7 @@ REDIS KEY SCHEMA
     Each element:  '{"role": "user", "content": "..."}'
 
     TTL: configured via settings.redis.session_ttl_seconds (default 30 min)
-    Max size: configured via settings.redis.max_cached_messages (default 50)
+    Max size: configured via settings.memory.history_limit (MEMORY__HISTORY_LIMIT, default 50)
 """
 
 from __future__ import annotations

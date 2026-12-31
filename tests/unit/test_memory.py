@@ -15,7 +15,7 @@ All database operations use the FakeRepo in-memory stub — no Postgres needed.
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -370,21 +370,42 @@ class FakeRepo:
         self._messages[conv_id] = []
         return conv
 
-    async def get_messages(self, conversation_id: uuid.UUID, limit: int = 50) -> list[Any]:
-        msgs = self._messages.get(conversation_id, [])
+    def _live(self, conversation_id: uuid.UUID) -> list[dict[str, Any]]:
+        return [m for m in self._messages.get(conversation_id, []) if not m.get("archived")]
+
+    def _store(self, conversation_id: uuid.UUID, message: dict[str, Any]) -> dict[str, Any]:
+        row = {"id": uuid.uuid4(), "created_at": datetime.now(UTC), "archived": False, **message}
+        self._messages.setdefault(conversation_id, []).append(row)
+        self._messages[conversation_id].sort(key=lambda m: m["created_at"])
+        return row
+
+    async def get_messages(
+        self, conversation_id: uuid.UUID, limit: int = 50, *, include_archived: bool = False
+    ) -> list[Any]:
+        msgs = (
+            self._messages.get(conversation_id, [])
+            if include_archived
+            else self._live(conversation_id)
+        )
         result = []
         for m in msgs[-limit:]:
             mock_msg = MagicMock()
+            mock_msg.id = m["id"]
+            mock_msg.created_at = m["created_at"]
+            mock_msg.archived = m["archived"]
             mock_msg.role = m["role"]
             mock_msg.content = m["content"]
             mock_msg.model_messages = m.get("model_messages")
             result.append(mock_msg)
         return result
 
+    async def count_messages(self, conversation_id: uuid.UUID) -> int:
+        return len(self._live(conversation_id))
+
     async def add_message(
         self, conversation_id: uuid.UUID, role: str, content: str, **kwargs: Any
     ) -> Any:  # type: ignore[override]
-        self._messages.setdefault(conversation_id, []).append({"role": role, "content": content})
+        self._store(conversation_id, {"role": role, "content": content})
         mock = MagicMock()
         mock.role = role
         mock.content = content
@@ -397,19 +418,35 @@ class FakeRepo:
         *,
         create_for_user_id: str | None = None,
         title: str | None = None,
+        metadata: dict[str, object] | None = None,
     ) -> None:
         if create_for_user_id is not None:
             conv = MagicMock()
             conv.id = conversation_id
             conv.user_id = create_for_user_id
             conv.title = title
+            conv.metadata_ = {}
             self._conversations[conversation_id] = conv
-        self._messages.setdefault(conversation_id, []).extend(messages)
+        if metadata and conversation_id in self._conversations:
+            conv = self._conversations[conversation_id]
+            conv.metadata_ = {**(conv.metadata_ or {}), **metadata}
+        for message in messages:
+            self._store(conversation_id, dict(message))
 
-    async def replace_messages(
-        self, conversation_id: uuid.UUID, new_messages: list[dict[str, Any]]
+    async def archive_messages(
+        self,
+        conversation_id: uuid.UUID,
+        message_ids: list[uuid.UUID],
+        summary: dict[str, Any],
+        summary_time: datetime,
     ) -> None:
-        self._messages[conversation_id] = list(new_messages)
+        for m in self._messages.get(conversation_id, []):
+            if m["id"] in message_ids:
+                m["archived"] = True
+        self._store(
+            conversation_id,
+            {"role": summary["role"], "content": summary["content"], "created_at": summary_time},
+        )
 
     async def get_conversations_for_user(self, user_id: str, limit: int = 20) -> list[Any]:
         return [c for c in self._conversations.values() if c.user_id == user_id][:limit]
@@ -628,22 +665,27 @@ class TestConversationManagerCreateConversation:
         assert len(conv.title) <= 73  # 72 chars + possible ellipsis
 
 
+def _seed(repo: FakeRepo, conv_id: uuid.UUID, messages: list[dict[str, Any]]) -> None:
+    """Save messages in the fake database, one microsecond apart (oldest first)."""
+    start = datetime.now(UTC)
+    for i, m in enumerate(messages):
+        repo._store(conv_id, {**m, "created_at": start + timedelta(microseconds=i)})
+
+
 class TestConversationManagerSummarize:
     @pytest.mark.asyncio
-    async def test_skips_if_no_summarizer(self, manager, fake_cache) -> None:  # type: ignore[no-untyped-def]
+    async def test_skips_if_no_summarizer(self, manager, fake_repo) -> None:  # type: ignore[no-untyped-def]
         """Verify summarization is skipped when no summarizer is provided."""
         conv_id = uuid.uuid4()
-        many = _make_messages(20, content_per_msg="a" * 200)
-        await fake_cache.set_messages(conv_id, many)
+        _seed(fake_repo, conv_id, _make_messages(20, content_per_msg="a" * 200))
         result = await manager.summarize_if_needed(conv_id, summarizer=None, threshold_tokens=100)
         assert result is False
 
     @pytest.mark.asyncio
-    async def test_skips_if_under_threshold(self, manager, fake_cache) -> None:  # type: ignore[no-untyped-def]
+    async def test_skips_if_under_threshold(self, manager, fake_repo) -> None:  # type: ignore[no-untyped-def]
         """Verify summarization is skipped below the token threshold."""
         conv_id = uuid.uuid4()
-        short = _make_messages(2, content_per_msg="hi")
-        await fake_cache.set_messages(conv_id, short)
+        _seed(fake_repo, conv_id, _make_messages(12, content_per_msg="hi"))
 
         called = False
 
@@ -659,11 +701,10 @@ class TestConversationManagerSummarize:
         assert called is False
 
     @pytest.mark.asyncio
-    async def test_summarises_when_over_threshold(self, manager, fake_cache) -> None:  # type: ignore[no-untyped-def]
-        """Verify summarization runs and replaces old messages with a summary."""
+    async def test_summarises_when_over_threshold(self, manager, fake_repo, fake_cache) -> None:  # type: ignore[no-untyped-def]
+        """Old messages are archived (kept), the model sees summary + recent only."""
         conv_id = uuid.uuid4()
-        many = _make_messages(20, content_per_msg="a" * 200)
-        await fake_cache.set_messages(conv_id, many)
+        _seed(fake_repo, conv_id, _make_messages(20, content_per_msg="a" * 200))
 
         async def fake_summarizer(msgs: list[dict]) -> str:
             return f"Summary of {len(msgs)} messages."
@@ -680,15 +721,53 @@ class TestConversationManagerSummarize:
         new_messages = await fake_cache.get_messages(conv_id)
         assert new_messages is not None
         assert new_messages[0]["role"] == SUMMARY_ROLE
-        assert "Summary of" in new_messages[0]["content"]
+        assert new_messages[0]["content"] == "Summary of 15 messages."
         assert len(new_messages) == 6  # 1 summary + 5 recent
 
+        # Nothing was deleted: the 15 old messages are still there, archived.
+        everything = await fake_repo.get_messages(conv_id, limit=100, include_archived=True)
+        assert len(everything) == 21
+        assert sum(m.archived for m in everything) == 15
+
+        # Reloading from the database gives the same summary + recent view.
+        await fake_cache.invalidate(conv_id)
+        rows = await manager._load_rows(conv_id)
+        assert rows[0]["role"] == SUMMARY_ROLE
+        assert [r["content"] for r in rows[1:]] == [m["content"] for m in new_messages[1:]]
+
     @pytest.mark.asyncio
-    async def test_summariser_failure_does_not_crash(self, manager, fake_cache) -> None:  # type: ignore[no-untyped-def]
-        """Verify a broken summarizer returns False instead of raising."""
+    async def test_counts_the_whole_conversation_not_just_the_limit(
+        self, fake_repo, fake_cache
+    ) -> None:  # type: ignore[no-untyped-def]
+        """A conversation longer than the history limit is summarised, even when short in tokens."""
+        from genai_template.memory.manager import ConversationManager
+
+        manager = ConversationManager(
+            conversation_repo=fake_repo,  # type: ignore[arg-type]
+            session_cache=fake_cache,  # type: ignore[arg-type]
+            history_limit=8,
+        )
         conv_id = uuid.uuid4()
-        many = _make_messages(20, content_per_msg="a" * 200)
-        await fake_cache.set_messages(conv_id, many)
+        _seed(fake_repo, conv_id, _make_messages(30, content_per_msg="hi"))
+        seen: list[int] = []
+
+        async def fake_summarizer(msgs: list[dict]) -> str:
+            seen.append(len(msgs))
+            return "Summary"
+
+        result = await manager.summarize_if_needed(
+            conv_id, summarizer=fake_summarizer, threshold_tokens=100_000, keep_last_n=4
+        )
+
+        assert result is True
+        assert seen == [26]  # all 30 were counted, not only the newest 8
+        assert await fake_repo.count_messages(conv_id) == 5  # summary + 4 recent
+
+    @pytest.mark.asyncio
+    async def test_summariser_failure_does_not_crash(self, manager, fake_repo) -> None:  # type: ignore[no-untyped-def]
+        """Verify a broken summarizer returns False and archives nothing."""
+        conv_id = uuid.uuid4()
+        _seed(fake_repo, conv_id, _make_messages(20, content_per_msg="a" * 200))
 
         async def broken_summarizer(msgs: list[dict]) -> str:
             raise RuntimeError("LLM unavailable")
@@ -700,3 +779,4 @@ class TestConversationManagerSummarize:
             threshold_tokens=100,
         )
         assert result is False
+        assert await fake_repo.count_messages(conv_id) == 20

@@ -594,14 +594,14 @@ The MCP server exposes a `chat` tool and a `search_knowledge_base` tool, plus a 
 
 Every chat session is automatically persisted. The memory layer has two levels:
 
-- **Redis** — stores the last N messages in memory for fast access (configurable via `REDIS__MAX_CACHED_MESSAGES`). Sessions expire after `REDIS__SESSION_TTL_SECONDS` (default: 30 minutes).
+- **Redis** — stores the last N messages in memory for fast access (how many: `MEMORY__HISTORY_LIMIT`, default 50, the same number the model is sent). Sessions expire after `REDIS__SESSION_TTL_SECONDS` (default: 30 minutes).
 - **PostgreSQL** — stores the full conversation history durably. Survives restarts.
 
 When a new message comes in, the ConversationManager loads recent messages from Redis (fast), and falls back to Postgres if the session isn't cached.
 
 ```bash
 REDIS__SESSION_TTL_SECONDS=1800   # 30 minutes
-REDIS__MAX_CACHED_MESSAGES=50     # messages kept in Redis per session
+MEMORY__HISTORY_LIMIT=50          # newest messages sent to the model (and cached); 50 is just an example
 ```
 
 ---
