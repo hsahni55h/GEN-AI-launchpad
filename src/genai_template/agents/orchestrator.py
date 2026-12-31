@@ -34,6 +34,8 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
+from pydantic_ai.models.test import TestModel
+from pydantic_ai.models.wrapper import WrapperModel
 
 from genai_template.agents.base import output_text
 from genai_template.exceptions import AgentRoutingError, ValidationFailedError
@@ -114,7 +116,8 @@ def create_router_agent(
 
     Its instructions are built from `agent_registry`, so they always list
     exactly the agents you registered. It has no tools, to keep this extra
-    LLM call (made before every routed answer) quick.
+    LLM call (made before every routed answer) quick. With the fake LLM
+    (LLM__MODEL=test) it always picks the first registered agent.
 
     Args:
         model: The LLM to use. Can be a cheaper, faster one than the
@@ -155,7 +158,7 @@ You must always return a valid classification — never refuse to route.
     # instructions= (not system_prompt=) so the rules are sent on every run,
     # even when earlier messages of the conversation are passed in.
     router_agent: Agent[None, IntentClassification] = Agent(
-        model,
+        _fake_router_model(model, agent_registry) or model,
         output_type=IntentClassification,
         instructions=system_prompt,
         tool_retries=2,
@@ -164,6 +167,30 @@ You must always return a valid classification — never refuse to route.
 
     logger.info("Router agent created", registered_agents=list(agent_registry.keys()))
     return router_agent
+
+
+def _fake_router_model(model: Model[Any], agent_registry: dict[str, str]) -> Model[Any] | None:
+    """Return a fake router model that picks a real agent, if `model` is the fake LLM.
+
+    With LLM__MODEL=test (`make demo`, tests), the fake model fills every text
+    field with "a", so the router would name an agent "a" that doesn't exist
+    and /chat/orchestrate would fail. This fake always picks the first
+    registered agent instead. For a real LLM it returns None (no change).
+    """
+    inner = model
+    while isinstance(inner, WrapperModel):
+        inner = inner.wrapped
+    if not isinstance(inner, TestModel) or not agent_registry:
+        return None
+    first_agent = next(iter(agent_registry))
+    return TestModel(
+        custom_output_args={
+            "intent": "demo",
+            "delegate_to": first_agent,
+            "confidence": 1.0,
+            "reasoning": f"Fake LLM: always picks the first agent, '{first_agent}'.",
+        }
+    )
 
 
 class AgentOrchestrator:

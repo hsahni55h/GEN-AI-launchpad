@@ -378,3 +378,13 @@ def test_missing_llm_key_stops_the_app_at_startup(monkeypatch: pytest.MonkeyPatc
 )
 def test_models_without_a_key_still_start(llm: dict[str, str]) -> None:
     create_app(_settings(llm))
+
+
+async def test_orchestrate_works_with_the_fake_llm_and_no_fallback(
+    async_client: AsyncClient,
+) -> None:
+    # With LLM__MODEL=test the router must still pick a registered agent.
+    response = await async_client.post(f"{CHAT}/orchestrate", json={"message": "Hi"})
+
+    assert response.status_code == 200
+    assert response.json()["agent_name"] == "qa"
