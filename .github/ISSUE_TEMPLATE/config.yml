@@ -1,0 +1,6 @@
+# Blank issues stay allowed for questions that fit neither form.
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/hsahni55h/GEN-AI-launchpad/security/advisories/new
+    about: Please report security problems privately here, not in a public issue.

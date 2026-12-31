@@ -1,0 +1,29 @@
+// A ready-to-code copy of this project, for GitHub Codespaces or the
+// VS Code "Dev Containers" extension. It installs uv and every package, so
+// `make demo` works straight away with the fake AI and no keys.
+//
+// For a real AI, add Codespaces secrets named LLM__MODEL and LLM__API_KEY
+// (GitHub Settings > Codespaces > Secrets). They arrive as environment
+// variables, and `make demo` and `make run` use them.
+{
+  "name": "GEN-AI Launchpad",
+  "image": "mcr.microsoft.com/devcontainers/python:1-3.12-bookworm",
+  "containerEnv": {
+    // uv's download cache sits on a different disk than the project here,
+    // so copy files instead of linking them (this only hides a warning).
+    "UV_LINK_MODE": "copy"
+  },
+  "postCreateCommand": "pipx install uv && uv sync --all-extras",
+  "forwardPorts": [8000],
+  "portsAttributes": {
+    "8000": { "label": "API" }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": ["ms-python.python"],
+      "settings": {
+        "python.defaultInterpreterPath": "${containerWorkspaceFolder}/.venv/bin/python"
+      }
+    }
+  }
+}

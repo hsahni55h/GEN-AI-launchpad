@@ -12,6 +12,12 @@ make install   # installs every package and the git pre-commit hooks
 make demo      # check that the API starts (no keys or services needed)
 ```
 
+No setup on your computer? Open the project in GitHub Codespaces (the button
+in the [README](README.md#quick-start-no-api-keys-needed)). It installs uv and
+every package for you; run `make install` there too to add the git hooks. The
+setup lives in [`.devcontainer/devcontainer.json`](.devcontainer/devcontainer.json),
+and also works with the VS Code "Dev Containers" extension.
+
 ## Checks
 
 Run these before you open a pull request. CI runs the same checks
@@ -94,6 +100,9 @@ model.
 - Commit messages start with a short type, for example `feat:`, `fix:`,
   `docs:`, `test:` or `chore:`, then a plain sentence:
   `fix: stop retrying 401 errors from the LLM`.
-- Say in the pull request what changed and why, and how you checked it.
+- Say in the pull request what changed and why, and how you checked it. The
+  pull request form has a short checklist for this.
 - Update the README of any folder you change, and `.env.example` for any
   setting you add.
+- Found a security problem? Do not open an issue; follow
+  [SECURITY.md](SECURITY.md).
