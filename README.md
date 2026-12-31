@@ -7,13 +7,17 @@ memory and MCP, with any LLM.**
 
 ## Why I built this
 
-In my work I've seen many teams start GenAI projects side by side, and each
-one builds the same foundation from scratch: an API, a way to call the LLM,
-chat history, document search, logging, tests and a Docker image. That is
-weeks of work before the first real feature. GEN-AI Launchpad is that
-foundation, built once and explained well. Use it as a template, plug in your
-own LLM provider and database, and spend your time on what makes your app
-special, whether it's a chatbot, RAG, a single agent or a team of agents.
+I've been working in the GenAI space for a while, and one thing kept
+bothering me. There are countless tutorials and videos on building GenAI
+apps, and almost every one spends most of its time on the same setup:
+connecting a model, storing chat history, adding document search, wiring up
+tools, handling errors. Only at the end do you get to the part that matters —
+your actual idea.
+
+GEN-AI Launchpad is that setup, done once and done properly. Whether you're
+building a chatbot, a RAG app, an agent, or a multi-agent system, you start
+from working, tested building blocks and go straight to building your
+application.
 
 Every folder has a short README and every file starts with a plain
 explanation, so you can read and change any part with confidence. It is a
