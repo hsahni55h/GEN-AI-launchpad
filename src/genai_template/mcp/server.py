@@ -19,10 +19,11 @@ How to use it:
     python -m genai_template.mcp.server                  # stdio, for Claude Desktop
     python -m genai_template.mcp.server --transport http --port 8001   # dev/test only
 
-    In claude_desktop_config.json, add under "mcpServers":
-        "genai-template": {"command": "python",
-                           "args": ["-m", "genai_template.mcp.server"],
-                           "env": {"LLM__MODEL": "openai:gpt-4o", "LLM__API_KEY": "sk-..."}}
+    In claude_desktop_config.json, add under "mcpServers" (settings come
+    from the project's .env; use uv's full path if Claude can't find it):
+        "genai-template": {"command": "uv",
+                           "args": ["--directory", "/absolute/path/to/GEN-AI-launchpad",
+                                    "run", "python", "-m", "genai_template.mcp.server"]}
 
     The server acts as one user (MCP__SERVER_USER_ID) and only shows that
     user's conversations. Clients get generic error messages; details go to

@@ -52,9 +52,18 @@ python -m genai_template.mcp.server                                # stdio, for 
 python -m genai_template.mcp.server --transport http --port 8001   # local testing only
 ```
 
-For Claude Desktop, add an entry under `"mcpServers"` in
-`claude_desktop_config.json` with `"command": "python"`,
-`"args": ["-m", "genai_template.mcp.server"]` and your `LLM__*` settings in `"env"`.
+For Claude Desktop, add this under `"mcpServers"` in `claude_desktop_config.json`.
+`uv --directory` runs the server with this project's packages from any folder,
+and the settings come from the project's `.env` (if Claude Desktop can't find
+`uv`, use its full path, from `which uv`):
+
+```json
+"genai-template": {
+  "command": "uv",
+  "args": ["--directory", "/absolute/path/to/GEN-AI-launchpad",
+           "run", "python", "-m", "genai_template.mcp.server"]
+}
+```
 
 Server settings: `MCP__SERVER_TRANSPORT` (`stdio` or `http`), `MCP__SERVER_HOST`,
 `MCP__SERVER_PORT` (default 8001), `MCP__SERVER_NAME` and `MCP__SERVER_USER_ID`
