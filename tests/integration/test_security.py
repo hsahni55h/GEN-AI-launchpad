@@ -1,5 +1,6 @@
-"""Security tests for the REST API: authentication, the ingest endpoints,
-request IDs and CORS.
+"""Security tests for the REST API.
+
+Covers authentication, the ingest endpoints, request IDs and CORS.
 
 Each test builds the app with its own Settings, so it doesn't depend on which
 environment variables happen to be present.

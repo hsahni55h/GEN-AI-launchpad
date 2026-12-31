@@ -221,7 +221,7 @@ async def test_search_top_k_is_held_to_the_limit(monkeypatch: pytest.MonkeyPatch
 
 @pytest.mark.asyncio
 async def test_chat_runs_the_apps_qa_agent() -> None:
-    """chat uses the container's QA agent, with the app's stores and the server user."""
+    """The chat tool uses the container's QA agent, with the app's stores and the server user."""
     container = _container("mcp-alice")
     calls: list[tuple[str, Any]] = []
 
@@ -254,8 +254,10 @@ async def test_chat_runs_the_apps_qa_agent() -> None:
 async def test_chat_end_to_end_with_test_model_searches_the_in_memory_store(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """With the real QA agent and the offline test model, chat answers and
-    its document search goes to the app's in_memory store."""
+    """The real QA agent answers through chat and searches the in_memory store.
+
+    Uses the offline test model, so no key or network is needed.
+    """
     container = _container()
     store = container.vector_store()
     searched: list[str] = []

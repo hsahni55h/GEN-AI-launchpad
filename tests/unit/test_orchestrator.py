@@ -143,8 +143,10 @@ class TestCreateRouterAgent:
         assert router is not None
 
     def test_empty_registry_is_valid(self) -> None:
-        """An empty registry is technically allowed at the factory level;
-        AgentOrchestrator enforces the non-empty requirement instead."""
+        """The router factory accepts an empty registry.
+
+        AgentOrchestrator is the one that rejects an empty registry.
+        """
         registry: dict[str, str] = {}
         model = TestModel()
         router = create_router_agent(model, registry)
