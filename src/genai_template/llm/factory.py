@@ -1,7 +1,20 @@
-"""LLM model factory — builds the appropriate Pydantic AI model from configuration.
+"""Builds the LLM ("model") that every agent talks to, from the LLM__ settings.
 
-Supports Azure OpenAI (chapter default), OpenAI direct, and Anthropic.
-The provider is selected via config; credentials come from environment variables.
+This is the one place that decides which AI service the app uses. Pick one
+with LLM__PROVIDER:
+
+    azure_openai  Azure OpenAI (needs AZURE_OPENAI_ENDPOINT, _API_KEY, _DEPLOYMENT)
+    openai        OpenAI (needs OPENAI_API_KEY), or any OpenAI-compatible
+                  server such as Ollama, vLLM or LM Studio: also set
+                  OPENAI_BASE_URL, e.g. http://localhost:11434/v1 for Ollama
+    anthropic     Anthropic Claude (needs ANTHROPIC_API_KEY)
+    test          A fake model that runs offline and needs no key. It does not
+                  understand anything: it calls each tool once and then fills
+                  in the answer with placeholder values of the right shape.
+                  Use it to try the app (`make demo`) and in automated tests.
+
+To add another provider: add its name to LLMSettings.provider in settings.py,
+then add one more `if` branch below that returns a pydantic-ai Model.
 """
 
 from __future__ import annotations
@@ -34,9 +47,17 @@ def build_model(settings: LLMSettings) -> Model[Any]:
 
     Raises:
         ValueError: If `settings.provider` is not one of azure_openai, openai,
-            or anthropic.
+            anthropic or test.
     """
     provider = settings.provider
+
+    if provider == "test":
+        from pydantic_ai.models.test import TestModel
+
+        # TestModel is pydantic-ai's built-in fake. It never uses the network,
+        # and seed=0 makes it give the same answer every time.
+        logger.info("LLM configured", provider="test", note="offline fake model, no real AI")
+        return TestModel(seed=0)
 
     if provider == "azure_openai":
         from pydantic_ai.models.openai import OpenAIModel
@@ -64,11 +85,19 @@ def build_model(settings: LLMSettings) -> Model[Any]:
         from pydantic_ai.models.openai import OpenAIModel
         from pydantic_ai.providers.openai import OpenAIProvider
 
+        # base_url=None means the real OpenAI API. Any other address points the
+        # same code at an OpenAI-compatible server (Ollama, vLLM, LM Studio, ...).
+        base_url = settings.openai_base_url or None
         model = OpenAIModel(
             settings.model_name,
-            provider=OpenAIProvider(api_key=settings.openai_api_key),
+            provider=OpenAIProvider(api_key=settings.openai_api_key, base_url=base_url),
         )
-        logger.info("LLM configured", provider="openai", model=settings.model_name)
+        logger.info(
+            "LLM configured",
+            provider="openai",
+            model=settings.model_name,
+            base_url=base_url or "https://api.openai.com/v1",
+        )
         return model
 
     elif provider == "anthropic":
@@ -84,5 +113,5 @@ def build_model(settings: LLMSettings) -> Model[Any]:
 
     else:
         raise ValueError(
-            f"Unknown LLM provider: {provider}. Use azure_openai, openai, or anthropic."
+            f"Unknown LLM provider: {provider}. Use azure_openai, openai, anthropic or test."
         )

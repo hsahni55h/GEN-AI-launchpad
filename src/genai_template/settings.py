@@ -70,6 +70,7 @@ ENV_FILE = PROJECT_ROOT / ".env"
 # Familiar short variable names, and the long name each one stands for.
 SHORT_NAMES: dict[str, str] = {
     "OPENAI_API_KEY": "LLM__OPENAI_API_KEY",
+    "OPENAI_BASE_URL": "LLM__OPENAI_BASE_URL",
     "ANTHROPIC_API_KEY": "LLM__ANTHROPIC_API_KEY",
     "AZURE_OPENAI_ENDPOINT": "LLM__AZURE_OPENAI_ENDPOINT",
     "AZURE_OPENAI_API_KEY": "LLM__AZURE_OPENAI_API_KEY",
@@ -110,11 +111,13 @@ class APISettings(BaseModel):
 class LLMSettings(BaseModel):
     """The large language model (LLM) the agents talk to. Variables start with LLM__.
 
-    Only the API key for the provider you picked is needed.
+    Only the API key for the provider you picked is needed. The "test"
+    provider needs no key at all (see llm/factory.py).
     """
 
-    # Which company's model to use: azure_openai, openai or anthropic.
-    provider: Literal["azure_openai", "openai", "anthropic"] = "azure_openai"
+    # Which model provider to use: azure_openai, openai, anthropic, or test
+    # (a fake offline model for demos and tests, no key needed).
+    provider: Literal["azure_openai", "openai", "anthropic", "test"] = "azure_openai"
     # Model name (for Azure this is usually the same as the deployment).
     model_name: str = "gpt-4o"
     # 0 = always the same answer, higher = more varied answers.
@@ -134,6 +137,10 @@ class LLMSettings(BaseModel):
 
     # OpenAI. Short name: OPENAI_API_KEY.
     openai_api_key: str = ""
+    # Address of an OpenAI-compatible server (Ollama, vLLM, LM Studio, ...),
+    # used by the openai provider. Empty = the real OpenAI API.
+    # Short name: OPENAI_BASE_URL.
+    openai_base_url: str = ""
 
     # Anthropic. Short name: ANTHROPIC_API_KEY.
     anthropic_api_key: str = ""
