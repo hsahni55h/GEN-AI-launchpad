@@ -1,29 +1,13 @@
-"""RAG (Retrieval-Augmented Generation) utilities.
+"""RAG: the pieces that prepare documents so the LLM can look things up.
 
-This package provides the building blocks for a complete RAG pipeline:
+RAG (retrieval-augmented generation) means: find the parts of your documents
+that relate to a question, then give them to the LLM so it can answer from them.
 
-    ┌─────────────────────────────────────────────────────┐
-    │  INGESTION (left half of the RAG pipeline)          │
-    │                                                     │
-    │  Raw text                                           │
-    │      → chunker.py  (split into overlapping chunks) │
-    │      → embedder.py (convert each chunk to vector)  │
-    │      → VectorStore.upsert()                        │
-    └─────────────────────────────────────────────────────┘
+    Adding a document:  text -> chunker.py -> embedder.py -> vector store
+    Answering:          question -> vector store search -> LLM answers with the found chunks
 
-    ┌─────────────────────────────────────────────────────┐
-    │  RETRIEVAL (right half of the RAG pipeline)         │
-    │                                                     │
-    │  User question                                      │
-    │      → embedder.py (embed the query)                │
-    │      → VectorStore.search() (find similar chunks)  │
-    │      → LLM generates answer with context           │
-    └─────────────────────────────────────────────────────┘
+- chunker.py: splits a long text into small overlapping pieces (chunks).
+- embedder.py: turns text into embeddings (lists of numbers that capture meaning).
 
-Modules:
-    chunker  — split documents into overlapping text chunks
-    embedder — convert text to embedding vectors (any pydantic-ai provider, or fake)
-
-The IngestionService in services/ingestion_service.py wires these together
-into a single end-to-end pipeline callable from the API layer.
+services/ingestion_service.py joins these steps into one call used by the API.
 """
