@@ -1,8 +1,30 @@
-"""Structured logging configuration using structlog.
+"""Structured logging: every log line is an event with named fields.
 
-- JSON renderer in production (machine-parseable, ships to log aggregator).
-- Pretty console renderer in development (human-readable).
-- Injects trace_id/span_id from the current OpenTelemetry context for correlation.
+What it is:
+    Sets up structlog (a library for structured logs) so each log line has
+    the time, level, logger name, your own fields and, when tracing is on,
+    the trace_id and span_id of the current request. That lets you jump from
+    a log line to its trace in Phoenix (see tracing.py).
+
+When to use it:
+    Everywhere you want to log. Use get_logger() instead of print() or the
+    standard logging module, and pass details as named fields.
+
+How to use it:
+    main.py calls setup_logging() once at startup. In any module:
+
+        from genai_template.observability.logging import get_logger
+
+        logger = get_logger(__name__)
+        logger.info("Document ingested", source="policy.pdf", chunks=12)
+
+    With ENV=dev the output is coloured and easy to read; otherwise each
+    line is one JSON object, ready for a log collector.
+
+How to change it:
+    Add a step (a function that edits the event) to shared_processors in
+    setup_logging(), as _add_otel_context() does. Change the list of noisy
+    libraries at the end of setup_logging() to see more or less of them.
 """
 
 from __future__ import annotations
@@ -19,7 +41,7 @@ if TYPE_CHECKING:
 
 
 def _add_otel_context(logger: WrappedLogger, method_name: str, event_dict: EventDict) -> EventDict:
-    """Inject trace_id and span_id from the active OpenTelemetry span."""
+    """Add the trace_id and span_id of the current trace to the log event."""
     try:
         from opentelemetry import trace
 
@@ -29,19 +51,25 @@ def _add_otel_context(logger: WrappedLogger, method_name: str, event_dict: Event
             event_dict["trace_id"] = format(ctx.trace_id, "032x")
             event_dict["span_id"] = format(ctx.span_id, "016x")
     except Exception:
-        pass  # OTel not initialized yet or not available — skip silently
+        pass  # Tracing is not set up or not installed; logging must still work.
     return event_dict
 
 
 def setup_logging(settings: Settings, stream: TextIO | None = None) -> None:
-    """Configure structlog and stdlib logging based on environment.
+    """Set up logging for the whole app. Call once at startup.
+
+    Logs from other libraries (standard logging) go through the same output,
+    so everything looks alike. ENV=dev shows DEBUG and up as coloured text;
+    other environments show INFO and up as one JSON object per line.
 
     Args:
-        settings: Application settings, used to determine the current
-            environment (dev vs. other) and select the log renderer accordingly.
+        settings: App settings; only `env` is used.
         stream: Where log lines are written. Default: standard output.
             The MCP server passes sys.stderr, because in stdio mode standard
             output carries the MCP messages and must not contain anything else.
+
+    Example:
+        setup_logging(get_settings())
     """
     is_dev = settings.env == "dev"
 
@@ -55,12 +83,10 @@ def setup_logging(settings: Settings, stream: TextIO | None = None) -> None:
         structlog.processors.UnicodeDecoder(),
     ]
 
-    # The last steps that turn a log event into text.
-    # - dev: ConsoleRenderer prints exceptions itself (nicely, if `rich` is
-    #   installed). It must get the raw exception, so format_exc_info is NOT
-    #   used here; using it makes structlog warn "Remove format_exc_info".
-    # - everything else: format_exc_info turns the exception into a plain
-    #   "exception" text field, then JSONRenderer writes one JSON line.
+    # The last steps turn the event into text. In dev, ConsoleRenderer prints
+    # exceptions itself and needs the raw exception, so format_exc_info is left
+    # out (with it, structlog warns "Remove format_exc_info"). Elsewhere,
+    # format_exc_info turns the exception into a text field for the JSON line.
     render_steps: list[structlog.types.Processor]
     if is_dev:
         render_steps = [structlog.dev.ConsoleRenderer()]
@@ -77,7 +103,7 @@ def setup_logging(settings: Settings, stream: TextIO | None = None) -> None:
         cache_logger_on_first_use=True,
     )
 
-    # Configure stdlib logging to go through structlog's formatter
+    # Send standard-library logs through the same steps, so all lines look alike.
     formatter = structlog.stdlib.ProcessorFormatter(
         processors=[
             structlog.stdlib.ProcessorFormatter.remove_processors_meta,
@@ -92,20 +118,18 @@ def setup_logging(settings: Settings, stream: TextIO | None = None) -> None:
     root_logger.addHandler(handler)
     root_logger.setLevel(logging.DEBUG if is_dev else logging.INFO)
 
-    # Quiet noisy libraries
+    # These libraries log every request or query; show only their warnings.
     for lib in ("uvicorn.access", "httpcore", "httpx", "asyncpg", "aiosqlite"):
         logging.getLogger(lib).setLevel(logging.WARNING)
 
 
 def get_logger(name: str | None = None) -> structlog.stdlib.BoundLogger:
-    """Get a bound structlog logger.
+    """Return a logger. Pass `__name__` so each line shows which module wrote it.
 
-    Args:
-        name: Optional logger name. Default: None.
-
-    Returns:
-        A bound structlog logger instance.
+    Example:
+        logger = get_logger(__name__)
+        logger.warning("Slow answer", seconds=12.5)
     """
-    # structlog types get_logger() as returning Any; the annotation says what it is.
+    # structlog types get_logger() as returning Any; this annotation gives the real type.
     logger: structlog.stdlib.BoundLogger = structlog.get_logger(name)
     return logger

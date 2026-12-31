@@ -1,31 +1,30 @@
-"""Tracing: records each request and LLM call and sends it to Arize Phoenix.
+"""Tracing: record each request and LLM call and send it to Arize Phoenix.
 
-A "trace" is a timeline of one request: which route ran, which LLM calls it
-made, which tools it used and how long each step took. Phoenix is a free web
-app that shows these timelines.
+What it is:
+    A trace is a timeline of one request: which route ran, which LLM calls
+    and tools it used, and how long each step (a "span") took. Traces are
+    sent with OpenTelemetry (the standard tracing library) to Arize Phoenix,
+    a free web app that shows these timelines.
 
-ON AND OFF
-───────────────────────────────────────────────────────────────────────────────
-Tracing is OFF by default. Turn it on with one setting:
+When to use it:
+    To see why an answer was slow or wrong. Tracing is off by default; when
+    it is off nothing here runs (no background thread, no network calls),
+    but start_span() and @traced still work and simply record nothing.
 
-    PHOENIX__ENABLED=true
-    PHOENIX_COLLECTOR_ENDPOINT=http://localhost:6006/v1/traces   (the default)
+How to use it:
+    Start Phoenix (e.g. `docker run -p 6006:6006 arizephoenix/phoenix`),
+    then set PHOENIX__ENABLED=true and, if Phoenix is elsewhere,
+    PHOENIX_COLLECTOR_ENDPOINT (default http://localhost:6006/v1/traces).
+    create_app() in main.py calls setup_tracing() and instrument_app().
+    To add your own step to the timeline:
 
-Start Phoenix first (e.g. `docker run -p 6006:6006 arizephoenix/phoenix`),
-otherwise the exporter logs a "connection refused" error for every batch.
+        with start_span("ingest", {"source": source}):
+            ...
 
-When it is off, nothing here runs: no exporter, no background thread, no
-network calls. start_span() and @traced still work; they just record nothing.
-
-Nothing happens on import either. create_app() in main.py calls
-setup_tracing() and instrument_app(), and the server builds the app with
-`uvicorn --factory genai_template.main:create_app`.
-
-WHAT IS HERE
-───────────────────────────────────────────────────────────────────────────────
-- setup_tracing():  creates the exporter that sends traces to Phoenix.
-- instrument_app(): turns on automatic tracing for FastAPI, httpx and Pydantic AI.
-- start_span() / @traced: add your own named step to the timeline.
+How to change it:
+    To send traces to another OpenTelemetry backend, point the exporter in
+    setup_tracing() at it. To trace another library, add its instrumentor
+    to instrument_app().
 """
 
 from __future__ import annotations
@@ -52,13 +51,11 @@ _tracer_provider: TracerProvider | None = None
 def setup_tracing(settings: Settings) -> TracerProvider | None:
     """Start sending traces to Phoenix, if PHOENIX__ENABLED is true.
 
-    Args:
-        settings: Application settings containing the Phoenix tracing
-            configuration (enabled flag, service name/version, endpoint).
+    Spans are sent in batches by a background thread, so requests don't wait.
 
     Returns:
-        The configured TracerProvider, or None if Phoenix tracing is disabled
-        in settings.
+        The TracerProvider (the object that collects and sends spans), or
+        None if tracing is off.
     """
     global _tracer_provider
 
@@ -82,13 +79,10 @@ def setup_tracing(settings: Settings) -> TracerProvider | None:
 
 
 def instrument_app(app: FastAPI) -> None:
-    """Turn on automatic tracing for FastAPI, httpx and Pydantic AI.
+    """Turn on automatic tracing for FastAPI, httpx and pydantic-ai.
 
-    Only call this after setup_tracing() returned a provider (main.py does
-    this); with tracing off there is nothing to send the spans to.
-
-    Args:
-        app: The FastAPI application instance to instrument.
+    Call it only when setup_tracing() returned a provider (main.py does
+    this). A library whose tracing package is not installed is skipped.
     """
     try:
         from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
@@ -117,7 +111,7 @@ def instrument_app(app: FastAPI) -> None:
 
 
 def shutdown_tracing() -> None:
-    """Flush pending spans and shut down the tracer provider."""
+    """Send any spans still waiting, then stop tracing. Called at app shutdown."""
     global _tracer_provider
     if _tracer_provider:
         _tracer_provider.shutdown()
@@ -125,28 +119,20 @@ def shutdown_tracing() -> None:
 
 
 def get_tracer(name: str = "genai-template") -> trace.Tracer:
-    """Get an OTel tracer instance.
-
-    Args:
-        name: Name to identify the tracer. Default: "genai-template".
-
-    Returns:
-        An OpenTelemetry Tracer instance.
-    """
+    """Return a tracer, the OpenTelemetry object that creates spans."""
     return trace.get_tracer(name)
 
 
 def traced[F: Callable[..., Any]](name: str) -> Callable[[F], F]:
-    """Decorator to wrap a function in a custom OTel span.
+    """Record every call of the decorated function as a span named `name`.
 
-    Works on both normal and async functions. The decorated function keeps
-    its exact type, so callers and mypy see the same signature as before.
+    Works on normal and async functions, and keeps the function's exact
+    type, so callers and mypy see the same signature.
 
-    Args:
-        name: Name for the span created around the decorated function.
-
-    Returns:
-        A decorator that wraps the target function in an OTel span.
+    Example:
+        @traced("rerank")
+        async def rerank(results: list[SearchResult]) -> list[SearchResult]:
+            ...
     """
 
     def decorator(func: F) -> F:
@@ -175,14 +161,18 @@ def traced[F: Callable[..., Any]](name: str) -> Callable[[F], F]:
 def start_span(
     name: str, attributes: dict[str, Any] | None = None
 ) -> Generator[trace.Span, None, None]:
-    """Context manager for creating a custom span with optional attributes.
+    """Record the code inside a `with` block as a span on the timeline.
 
     Args:
-        name: Name for the created span.
-        attributes: Optional key/value attributes to set on the span.
+        name: Name of the step, shown in Phoenix.
+        attributes: Extra details to attach to the span, e.g. {"user_id": "42"}.
 
-    Returns:
-        The created span, yielded for use within the `with` block.
+    Yields:
+        The span, so you can add more attributes inside the block.
+
+    Example:
+        with start_span("chat_service.chat", {"user_id": user_id}):
+            answer = await agent.run(message)
     """
     tracer = get_tracer()
     with tracer.start_as_current_span(name) as span:
