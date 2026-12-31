@@ -14,6 +14,7 @@ There is no user interface. You talk to it over HTTP (or over MCP).
 ## Contents
 
 - [What's inside](#whats-inside)
+- [Built with](#built-with)
 - [How a chat request flows](#how-a-chat-request-flows)
 - [Quick start](#quick-start-no-api-keys-needed)
 - [Install only what you need](#install-only-what-you-need)
@@ -60,6 +61,21 @@ flowchart LR
   this one.
 - **Observability**: logs, plus optional traces (a timeline of each request
   and LLM call) in Arize Phoenix.
+
+## Built with
+
+| Tool | Used for | Why |
+|---|---|---|
+| [Python](https://www.python.org/) 3.12 + [uv](https://docs.astral.sh/uv/) | Language and package manager | uv installs everything in seconds from one lock file. |
+| [FastAPI](https://fastapi.tiangolo.com/) | The HTTP API, including streamed replies | Fast, async, and writes the API docs for you. |
+| [pydantic-ai](https://ai.pydantic.dev/) | Agents, tools and LLM calls | One API for every LLM provider; switch with one setting. |
+| [Pydantic](https://docs.pydantic.dev/) + pydantic-settings | Data checks and settings from env vars | Bad input or settings fail early with a clear message. |
+| [SQLAlchemy](https://www.sqlalchemy.org/) (async) + [Alembic](https://alembic.sqlalchemy.org/) | Saving conversations; database migrations | Works with Postgres in production and SQLite for the demo and tests. |
+| [Redis](https://redis.io/) | Cache of recent chat messages | Fast reads; chat still works from the database if it is down. |
+| [dependency-injector](https://python-dependency-injector.ets-labs.org/) | Wiring the blocks together in `containers.py` | Swap a part in one place; tests can plug in fakes. |
+| [structlog](https://www.structlog.org/) + [OpenTelemetry](https://opentelemetry.io/) / [Arize Phoenix](https://phoenix.arize.com/) | Logs and traces | Readable logs in dev, JSON in production; see every LLM call on a timeline. |
+| [MCP](https://modelcontextprotocol.io/) Python SDK | The MCP server and outside MCP tools | The standard way to share tools between AI apps. |
+| [Docker](https://www.docker.com/), pytest, ruff, mypy | The app image and local Postgres, Redis, Phoenix; tests and checks | Same setup on every machine; CI runs the same checks. |
 
 ## How a chat request flows
 
