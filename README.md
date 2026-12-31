@@ -16,6 +16,7 @@ There is no user interface. You talk to it over HTTP (or over MCP).
 - [What's inside](#whats-inside)
 - [How a chat request flows](#how-a-chat-request-flows)
 - [Quick start](#quick-start-no-api-keys-needed)
+- [Install only what you need](#install-only-what-you-need)
 - [Building blocks](#building-blocks)
 - [Plug in your own](#plug-in-your-own)
 - [Configuration](#configuration)
@@ -121,6 +122,9 @@ uv sync --all-extras
 make demo
 ```
 
+`--all-extras` installs every optional part. To install less, see
+[Install only what you need](#install-only-what-you-need).
+
 `make demo` starts the API on http://127.0.0.1:8000 with nothing else to
 install: a fake LLM (it answers with placeholder text), a SQLite file
 (`demo.db`) instead of Postgres, an in-app stand-in for Redis, and no login.
@@ -156,6 +160,38 @@ Postgres and Redis by default, so either start them with `make compose-up`
 (needs Docker) and run `make migrate` once, or put
 `DATABASE_URL=sqlite+aiosqlite:///./local.db` and `REDIS_URL=memory://` in
 `.env` and run `make migrate`.
+
+## Install only what you need
+
+A plain `uv sync` gives you the API, agents, RAG, chat memory, the database
+and Redis, logging and tracing, and the LLM providers OpenAI, Azure OpenAI and
+any OpenAI-compatible server (such as Ollama). Add extras for the rest:
+
+| I want to build... | Command |
+|---|---|
+| A simple chatbot with OpenAI or Ollama | `uv sync` |
+| ...with Claude, Gemini, Bedrock or Groq | `uv sync --extra anthropic` (or `google`, `bedrock`, `groq`) |
+| An MCP server, or agents that use outside MCP tools | `uv sync --extra mcp` |
+| A store on Azure AI Search (you finish the skeleton) | `uv sync --extra azure` |
+| Everything | `uv sync --all-extras` |
+
+Extras can be combined: `uv sync --extra anthropic --extra mcp`. With pip:
+`pip install -e ".[anthropic,mcp]"`. `uv sync` also installs the dev tools
+(pytest, ruff, mypy); `make install` installs everything plus the git hooks.
+With pip, use `pip install --group dev` (pip 25.1 or newer).
+
+**Dropping a block.** Skipping an extra is enough for MCP and the extra
+providers: the code only loads them when you turn them on. To delete code too:
+
+- **MCP:** delete [`mcp/`](src/genai_template/mcp/README.md), then the
+  `MCPSettings` lines in `settings.py` and `mcp_servers` in `containers.py`.
+- **RAG (a plain chatbot):** delete [`rag/`](src/genai_template/rag/README.md),
+  `api/v1/ingest.py` and its line in `api/router.py`,
+  `services/ingestion_service.py`, `embedder` and `ingestion_service` in
+  `containers.py`, and the `search_knowledge_base` tool in `agents/qa_agent.py`.
+
+Then run `make typecheck lint test` to find anything left over (and delete
+the tests for the removed code).
 
 ## Building blocks
 
