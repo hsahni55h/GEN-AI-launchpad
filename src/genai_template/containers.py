@@ -150,7 +150,9 @@ def _build_redis_client(url: str) -> object:
 
     import redis.asyncio as aioredis
 
-    return aioredis.from_url(url, decode_responses=True)
+    # Short timeouts: if Redis is down, give up in about 2 seconds and use the
+    # database instead (see memory/manager.py), rather than hang the request.
+    return aioredis.from_url(url, decode_responses=True, socket_connect_timeout=2, socket_timeout=2)
 
 
 def _build_vector_store(settings: VectorStoreSettings) -> VectorStore:
