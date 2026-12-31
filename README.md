@@ -129,7 +129,18 @@ numbers that captures the meaning of a text, so a store can search by meaning.
 
 ## Quick start (no API keys needed)
 
-You need Python 3.12+ and [uv](https://docs.astral.sh/uv/getting-started/installation/)
+**Try it in your browser.** One click opens a ready copy of the project in
+GitHub Codespaces (an online VS Code), with everything installed:
+
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/hsahni55h/GEN-AI-launchpad)
+
+When it has finished setting up, run `make demo` in its terminal. The fake AI
+needs no key. For a real AI, add your own `LLM__MODEL` and `LLM__API_KEY` as
+[Codespaces secrets](https://github.com/settings/codespaces) and allow them
+for this repository before you open it (for example `openai:gpt-4o-mini` and
+your key).
+
+**Or on your own computer.** You need Python 3.12+ and [uv](https://docs.astral.sh/uv/getting-started/installation/)
 (a fast Python package manager).
 
 ```bash
@@ -426,6 +437,8 @@ make help         # list all commands
 ```
 
 Want to help or change something? See [CONTRIBUTING.md](CONTRIBUTING.md).
+Found a security problem? Please report it privately, as described in
+[SECURITY.md](SECURITY.md).
 
 ## License
 
