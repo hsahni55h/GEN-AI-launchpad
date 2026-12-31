@@ -22,11 +22,16 @@ updates:
       github-actions:
         patterns: ["*"]
 
-  # The base images in the Dockerfile.
+  # The base images in the Dockerfile. The project targets Python 3.12 (the
+  # same version as CI, the dev container and the docs), so moves to a new
+  # Python minor version are skipped here and done on purpose instead.
   - package-ecosystem: "docker"
     directory: "/"
     schedule:
       interval: "weekly"
+    ignore:
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       docker-images:
         patterns: ["*"]
