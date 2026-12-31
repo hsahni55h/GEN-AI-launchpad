@@ -110,7 +110,7 @@ genai-starter-kit/
 │   │
 │   ├── rag/
 │   │   ├── chunker.py            # chunk_document() — fixed-size + paragraph strategies
-│   │   └── embedder.py           # EmbeddingService (fake / openai / azure_openai)
+│   │   └── embedder.py           # EmbeddingService (fake, or any pydantic-ai embedding model)
 │   │
 │   ├── vectorstore/
 │   │   ├── base.py               # VectorStore protocol (interface definition)
@@ -214,10 +214,8 @@ can skip the rest of these steps.
 
 `.env.example` lists every setting with a short explanation. The copy is already
 set up for your laptop (`ENV=dev`, no API key needed to call the API). Open `.env`
-and fill in your credentials. At minimum you need one of:
-- `AZURE_OPENAI_ENDPOINT` + `AZURE_OPENAI_API_KEY` + `AZURE_OPENAI_DEPLOYMENT`
-- `OPENAI_API_KEY`
-- `ANTHROPIC_API_KEY`
+and pick a model: set `LLM__MODEL` (e.g. `openai:gpt-4o-mini` or `azure:<deployment>`)
+and put its key in `LLM__API_KEY`. `.env.example` has one example per provider.
 
 For local development with the in-memory vector store, you don't need Azure Search credentials.
 
@@ -331,36 +329,26 @@ All settings come from environment variables. Every setting has a default in
 
 **environment variable > `.env` file (in the project root) > default in code.**
 
-Names are `SECTION__SETTING` in capitals, e.g. `LLM__PROVIDER` or `API__PORT`.
-Well-known short names such as `OPENAI_API_KEY`, `DATABASE_URL` and `REDIS_URL`
+Names are `SECTION__SETTING` in capitals, e.g. `LLM__MODEL` or `API__PORT`.
+Well-known short names such as `DATABASE_URL` and `REDIS_URL`
 also work. See `.env.example` for the full list. `ENV` is `dev` or `prod`
 (`test` is used by the automated tests).
 
 ### Switch the LLM Provider
 
-In `.env` or as environment variables:
+Set `LLM__MODEL` to pydantic-ai's `"<provider>:<model name>"` string and put the
+key in `LLM__API_KEY`. Any provider pydantic-ai supports works; see
+`src/genai_template/llm/factory.py` and `.env.example` for every example.
 
 ```bash
-# Azure OpenAI (default)
-LLM__PROVIDER=azure_openai
-LLM__MODEL_NAME=gpt-4o
-
-# OpenAI direct
-LLM__PROVIDER=openai
-LLM__MODEL_NAME=gpt-4o-mini
-
-# Anthropic Claude
-LLM__PROVIDER=anthropic
-LLM__MODEL_NAME=claude-sonnet-4-20250514
+LLM__MODEL=openai:gpt-4o-mini                 # OpenAI
+LLM__MODEL=azure:gpt-4o                       # Azure OpenAI: also set LLM__AZURE_ENDPOINT
+LLM__MODEL=anthropic:claude-sonnet-4-5        # needs: uv sync --extra anthropic
+LLM__MODEL=google-gla:gemini-2.5-flash        # needs: uv sync --extra google
+LLM__MODEL=bedrock:anthropic.claude-3-5-sonnet-20240620-v1:0   # needs: uv sync --extra bedrock
+LLM__MODEL=openai:llama3.2                    # Ollama: also set LLM__BASE_URL=http://localhost:11434/v1
+LLM__MODEL=test                               # fake offline model, no key
 ```
-
-Required environment variables per provider:
-
-| Provider | Required env vars |
-|---|---|
-| Azure OpenAI | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_DEPLOYMENT` |
-| OpenAI | `OPENAI_API_KEY` |
-| Anthropic | `ANTHROPIC_API_KEY` |
 
 ### Switch the Vector Store
 
@@ -372,13 +360,12 @@ VECTOR_STORE__PROVIDER=in_memory      # default — keyword search, no external 
 ### Switch the Embedding Provider
 
 ```bash
-EMBEDDING__PROVIDER=fake              # dev — zero vectors, no API calls
-# EMBEDDING__PROVIDER=openai          # uses OPENAI_API_KEY
-# EMBEDDING__PROVIDER=azure_openai    # uses the Azure OpenAI credentials
-EMBEDDING__MODEL=text-embedding-3-small
+EMBEDDING__MODEL=fake                                # dev — zero vectors, no API calls
+# EMBEDDING__MODEL=openai:text-embedding-3-small     # reuses LLM__API_KEY when LLM__MODEL is openai too
+# EMBEDDING__MODEL=azure:<embedding deployment>      # reuses the LLM's Azure settings
 ```
 
-For local development you can use `VECTOR_STORE__PROVIDER=in_memory` with `EMBEDDING__PROVIDER=fake` — the in-memory store uses keyword scoring so embeddings aren't needed.
+For local development you can use `VECTOR_STORE__PROVIDER=in_memory` with `EMBEDDING__MODEL=fake` — the in-memory store uses keyword scoring so embeddings aren't needed.
 
 ---
 
@@ -591,7 +578,8 @@ Add to `claude_desktop_config.json`:
       "command": "python",
       "args": ["-m", "genai_template.mcp.server"],
       "env": {
-        "OPENAI_API_KEY": "sk-..."
+        "LLM__MODEL": "openai:gpt-4o-mini",
+        "LLM__API_KEY": "sk-..."
       }
     }
   }
@@ -708,11 +696,9 @@ make help          # Show all commands
 | `ENV` | Environment name: `dev` or `prod` (default `prod`) |
 | `DATABASE_URL` | PostgreSQL connection string |
 | `REDIS_URL` | Redis connection string |
-| `AZURE_OPENAI_ENDPOINT` | Azure OpenAI resource URL (if using Azure) |
-| `AZURE_OPENAI_API_KEY` | Azure OpenAI API key |
-| `AZURE_OPENAI_DEPLOYMENT` | Deployment name |
-| `OPENAI_API_KEY` | OpenAI API key (if using OpenAI directly) |
-| `ANTHROPIC_API_KEY` | Anthropic API key (if using Anthropic) |
+| `LLM__MODEL` | The model, e.g. `azure:gpt-4o` or `openai:gpt-4o-mini` |
+| `LLM__API_KEY` | The key for that model's provider |
+| `LLM__AZURE_ENDPOINT` | Azure OpenAI resource URL (only for `azure:` models) |
 | `AZURE_SEARCH_ENDPOINT` | Azure AI Search endpoint (if using Azure Search) |
 | `AZURE_SEARCH_API_KEY` | Azure AI Search API key |
 | `PHOENIX__ENABLED` | `true` to send traces to Phoenix (off by default) |

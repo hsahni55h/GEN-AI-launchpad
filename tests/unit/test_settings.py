@@ -57,8 +57,8 @@ def write_env_file(folder: Path, text: str) -> Path:
 @pytest.mark.parametrize(
     ("variable", "env_file_value", "process_value", "read"),
     [
-        # A nested choice, a number, and two short names.
-        ("LLM__PROVIDER", "anthropic", "openai", lambda s: s.llm.provider),
+        # A nested choice, a number, and a short name.
+        ("LLM__MODEL", "anthropic:claude-x", "groq:llama-x", lambda s: s.llm.model),
         ("API__PORT", "9001", "9002", lambda s: str(s.api.port)),
         (
             "DATABASE_URL",
@@ -66,7 +66,6 @@ def write_env_file(folder: Path, text: str) -> Path:
             "sqlite:///from-env.db",
             lambda s: s.database.url,
         ),
-        ("OPENAI_API_KEY", "sk-from-file", "sk-from-env", lambda s: s.llm.openai_api_key),
     ],
 )
 def test_env_file_beats_default_and_environment_beats_env_file(
@@ -111,10 +110,22 @@ def test_every_short_name_reaches_its_setting(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_embedding_reuses_llm_key_unless_it_has_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-shared")
-    assert Settings(_env_file=None).embedding.openai_api_key == "sk-shared"
-    monkeypatch.setenv("EMBEDDING__OPENAI_API_KEY", "sk-embedding")
-    assert Settings(_env_file=None).embedding.openai_api_key == "sk-embedding"
+    monkeypatch.setenv("LLM__MODEL", "openai:gpt-4o")
+    monkeypatch.setenv("LLM__API_KEY", "sk-shared")
+    monkeypatch.setenv("EMBEDDING__MODEL", "openai:text-embedding-3-small")
+    assert Settings(_env_file=None).embedding.api_key == "sk-shared"
+    monkeypatch.setenv("EMBEDDING__API_KEY", "sk-embedding")
+    assert Settings(_env_file=None).embedding.api_key == "sk-embedding"
+
+
+def test_embedding_never_gets_the_key_of_another_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An Anthropic chat key must not be sent to OpenAI for embeddings."""
+    monkeypatch.setenv("LLM__MODEL", "anthropic:claude-x")
+    monkeypatch.setenv("LLM__API_KEY", "anthropic-key")
+    monkeypatch.setenv("EMBEDDING__MODEL", "openai:text-embedding-3-small")
+    assert Settings(_env_file=None).embedding.api_key == ""
 
 
 # ─── Project root, not the current folder ────────────────────────────────────
@@ -138,7 +149,7 @@ def test_root_env_file_is_used_when_started_from_another_folder(tmp_path: Path) 
         project / "src" / "genai_template",
         ignore=shutil.ignore_patterns("__pycache__"),
     )
-    write_env_file(project, "API__PORT=9123\nLLM__PROVIDER=anthropic\n")
+    write_env_file(project, "API__PORT=9123\nLLM__MODEL=anthropic:claude-x\n")
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     write_env_file(elsewhere, "API__PORT=1111\n")  # a decoy that must be ignored
@@ -147,7 +158,7 @@ def test_root_env_file_is_used_when_started_from_another_folder(tmp_path: Path) 
     env["PYTHONPATH"] = str(project / "src")
     script = (
         "from genai_template.settings import Settings; s = Settings(); "
-        "print(s.api.port, s.llm.provider, s.prompt_store.yaml_dir)"
+        "print(s.api.port, s.llm.model, s.prompt_store.yaml_dir)"
     )
     result = subprocess.run(
         [sys.executable, "-c", script],
@@ -157,7 +168,7 @@ def test_root_env_file_is_used_when_started_from_another_folder(tmp_path: Path) 
         text=True,
         check=True,
     )
-    assert result.stdout.split() == ["9123", "anthropic", str(project / "prompts")]
+    assert result.stdout.split() == ["9123", "anthropic:claude-x", str(project / "prompts")]
 
 
 # ─── Allowed values and safe defaults ────────────────────────────────────────
@@ -185,7 +196,7 @@ def test_env_example_gives_a_working_laptop_setup() -> None:
     settings = Settings(_env_file=PROJECT_ROOT / ".env.example")
     assert settings.env == "dev"
     assert settings.auth.mode == "dev"
-    assert settings.llm.provider == "openai"
+    assert settings.llm.model.startswith("openai:")
 
 
 # ─── One shared settings object ──────────────────────────────────────────────

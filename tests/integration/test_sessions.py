@@ -27,7 +27,7 @@ async def client(migrated_database_url: str) -> AsyncIterator[AsyncClient]:
         {
             "ENV": "test",
             "auth": {"mode": "api_key", "api_keys": {"alice": ALICE_KEY, "bob": BOB_KEY}},
-            "llm": {"provider": "test"},
+            "llm": {"model": "test"},
             "database": {"url": migrated_database_url},
             "redis": {"url": "memory://"},
             "phoenix": {"enabled": False},

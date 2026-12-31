@@ -15,8 +15,8 @@ run:  ## Run the development server with hot reload
 #   a SQLite file (demo.db) instead of Postgres, an in-app Redis stand-in,
 #   no tracing, and dev login (every request is the user "dev-user").
 DEMO_ENV = ENV=dev AUTH__MODE=dev \
-	LLM__PROVIDER=test \
-	VECTOR_STORE__PROVIDER=in_memory EMBEDDING__PROVIDER=fake \
+	LLM__MODEL=test \
+	VECTOR_STORE__PROVIDER=in_memory EMBEDDING__MODEL=fake \
 	DATABASE__URL=sqlite+aiosqlite:///./demo.db DATABASE__ECHO=false \
 	REDIS__URL=memory:// \
 	PHOENIX__ENABLED=false

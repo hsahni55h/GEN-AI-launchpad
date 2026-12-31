@@ -54,7 +54,7 @@ async def demo_client(
 
 def test_demo_settings_need_no_keys_or_services() -> None:
     demo = _demo_env_from_makefile()
-    assert demo["LLM__PROVIDER"] == "test"
+    assert demo["LLM__MODEL"] == "test"
     assert demo["VECTOR_STORE__PROVIDER"] == "in_memory"
     assert demo["DATABASE__URL"].startswith("sqlite")
     assert demo["REDIS__URL"] == "memory://"

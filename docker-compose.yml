@@ -68,7 +68,7 @@ services:
       # ${NAME:-default} takes NAME from your shell or .env, else the default.
       ENV: ${ENV:-dev}
       AUTH__MODE: ${AUTH__MODE:-dev}
-      LLM__PROVIDER: ${LLM__PROVIDER:-test}
+      LLM__MODEL: ${LLM__MODEL:-test}
       PHOENIX__ENABLED: ${PHOENIX__ENABLED:-false}
       # Always point at the services in this file. These use the long names
       # because they win over the short ones (DATABASE_URL, ...) in your .env.

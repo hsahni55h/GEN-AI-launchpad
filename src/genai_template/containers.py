@@ -235,10 +235,9 @@ class ApplicationContainer(containers.DeclarativeContainer):
 
     # ─── Embedding Service ───────────────────────────────────────────────────
     # Converts text chunks to vectors for the ingestion pipeline.
-    # Provider set by the EMBEDDING__PROVIDER setting:
-    #   "fake"        — zero vectors, the default (fine with the in_memory store)
-    #   "openai"      — OpenAI embeddings API
-    #   "azure_openai" — Azure OpenAI embedding deployment
+    # Model set by the EMBEDDING__MODEL setting:
+    #   "fake"                           zero vectors, the default (fine with the in_memory store)
+    #   "openai:text-embedding-3-small"  or any other pydantic-ai embedding model string
     embedder = providers.Singleton(
         build_embedder,
         settings=settings.provided.embedding,

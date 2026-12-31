@@ -34,6 +34,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent, RunContext
+from pydantic_ai.models import Model
 
 from genai_template.agents.base import AgentDeps
 from genai_template.agents.tools.retrieval import search_knowledge_base
@@ -79,7 +80,7 @@ class QAAnswer(BaseModel):
 
 # ─── Agent Construction ──────────────────────────────────────────────────────
 def create_qa_agent(
-    model: object,
+    model: Model[Any],
     mcp_servers: list[Any] | None = None,
 ) -> Agent[AgentDeps, QAAnswer]:
     """Factory function to create the QA agent with the given LLM model.
@@ -92,7 +93,8 @@ def create_qa_agent(
         mcp_servers: Optional list of Pydantic AI MCPServer objects.  When
             provided, the agent gains access to all tools exposed by those
             servers in addition to its built-in search_knowledge_base tool.
-            Pass None or [] to run without MCP (default).
+            Pass None or [] to run without MCP (default). They are given
+            to pydantic-ai as `toolsets`.
 
             In the DI container, this is wired from the `mcp_servers`
             Singleton which builds server connections from config automatically.
@@ -101,11 +103,13 @@ def create_qa_agent(
     Returns:
         A configured Agent[AgentDeps, QAAnswer] ready to use.
     """
-    agent: Agent[AgentDeps, QAAnswer] = Agent(  # type: ignore[call-overload]
+    # Each MCP server is a "toolset": a bundle of tools the agent can call.
+    agent: Agent[AgentDeps, QAAnswer] = Agent(
         model,
         output_type=QAAnswer,
-        mcp_servers=mcp_servers or [],  # empty list = no MCP tools (safe default)
-        retries=2,
+        toolsets=mcp_servers or [],  # empty list = no MCP tools (safe default)
+        tool_retries=2,
+        output_retries=2,
     )
 
     if mcp_servers:

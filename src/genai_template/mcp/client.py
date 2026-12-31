@@ -3,7 +3,7 @@
 This module is the bridge between your YAML configuration and Pydantic AI's
 MCP support.  It takes a list of MCPServerConfig objects (from settings) and
 returns ready-to-use Pydantic AI MCP server objects that you can pass directly
-to any Agent via the `mcp_servers` parameter.
+to any Agent via its `toolsets` parameter (each MCP server is one toolset).
 
 ───────────────────────────────────────────────────────────────────────────────
 HOW THIS FITS INTO THE AGENT LIFECYCLE
@@ -13,7 +13,7 @@ creation time.  So the flow is:
 
     1.  App starts → build_mcp_servers() creates MCPServer objects from config
     2.  DI container passes them to create_qa_agent(mcp_servers=...)
-    3.  Agent is created with mcp_servers=[server1, server2, ...]
+    3.  Agent is created with toolsets=[server1, server2, ...]
     4.  User sends a message → agent.run(message, deps=deps)
     5.  Pydantic AI connects to each MCP server, lists its tools
     6.  The LLM sees ALL tools (both regular tools AND MCP tools) in one list
@@ -41,7 +41,7 @@ parameter.  Pass the list from the DI container:
 
     # In your agent factory — pattern already applied to create_qa_agent
     def create_my_agent(model, mcp_servers=None):
-        agent = Agent(model, output_type=MyOutput, mcp_servers=mcp_servers or [])
+        agent = Agent(model, output_type=MyOutput, toolsets=mcp_servers or [])
         ...
 
 ───────────────────────────────────────────────────────────────────────────────
@@ -93,12 +93,11 @@ def build_mcp_servers(
             all MCP integration without removing the config.
 
     Returns:
-        List of Pydantic AI MCPServer objects ready to pass to Agent(mcp_servers=...).
+        List of Pydantic AI MCPServer objects ready to pass to Agent(toolsets=...).
         Returns [] if disabled or no configs provided.
 
     Raises:
-        ImportError: If pydantic-ai's MCP module is not available (requires
-            pydantic-ai >= 0.0.36).
+        ImportError: If the MCP extra is not installed (`uv sync --extra mcp`).
         ValueError: If a config has invalid field combinations (e.g., stdio
             transport with no command, or http transport with no url).
     """
@@ -111,8 +110,7 @@ def build_mcp_servers(
         from pydantic_ai.mcp import MCPServerStdio, MCPServerStreamableHTTP
     except ImportError as exc:
         raise ImportError(
-            "pydantic-ai MCP support requires pydantic-ai >= 0.0.36. "
-            "Run: pip install 'pydantic-ai>=0.0.36'"
+            "MCP support is not installed. Install it with: uv sync --extra mcp"
         ) from exc
 
     servers: list[MCPServer] = []

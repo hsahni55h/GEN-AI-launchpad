@@ -115,7 +115,7 @@ async def async_client(migrated_database_url: str) -> AsyncIterator[AsyncClient]
         {
             "ENV": "dev",
             "auth": {"mode": "dev"},
-            "llm": {"provider": "test"},
+            "llm": {"model": "test"},
             "database": {"url": migrated_database_url},
             "redis": {"url": "memory://"},
             "phoenix": {"enabled": False},
