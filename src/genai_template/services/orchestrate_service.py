@@ -95,6 +95,7 @@ class OrchestrateService:
         user_id: str,
         conversation_id: uuid.UUID | None = None,
         fallback_agent: str | None = None,
+        metadata: dict[str, object] | None = None,
     ) -> tuple[uuid.UUID, OrchestratorResult]:
         """Route the message to the best specialist agent and persist the exchange.
 
@@ -107,6 +108,8 @@ class OrchestrateService:
             fallback_agent: Agent name to use if the router returns an unknown
                 key.  Pass the name of your most general-purpose agent, e.g.
                 "qa".  If None and routing fails, a ValueError is raised.
+            metadata: Optional extra data from the request. Saved on the
+                conversation and merged with earlier turns' metadata.
 
         Returns:
             A (conversation_id, OrchestratorResult) tuple. conversation_id is the
@@ -145,6 +148,7 @@ class OrchestrateService:
                 started_at=started_at,
                 create_for_user_id=user_id if is_new else None,
                 latency_ms=latency_ms,
+                metadata=metadata,
             )
 
             logger.info(

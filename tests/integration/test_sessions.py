@@ -4,6 +4,8 @@
 - Request bodies with an unknown field (for example a typo) get a 422.
 - The chat endpoints only continue the caller's own conversations: someone
   else's conversation_id and an unknown one both get the same 404.
+- The chat request's metadata is saved on the conversation and merged over
+  turns (bug 23), and a new message moves its conversation to the top (bug 54).
 """
 
 from __future__ import annotations
@@ -147,3 +149,36 @@ async def test_owner_can_continue_their_conversation(client: AsyncClient) -> Non
 
     assert response.status_code == 200
     assert response.json()["conversation_id"] == conversation
+
+
+async def test_chat_metadata_is_saved_and_merged(client: AsyncClient) -> None:
+    first = await client.post(
+        "/api/v1/chat",
+        json={"message": "Hello", "metadata": {"channel": "web", "lang": "en"}},
+        headers=ALICE,
+    )
+    conversation_id = first.json()["conversation_id"]
+    await client.post(
+        "/api/v1/chat",
+        json={"message": "Again", "conversation_id": conversation_id, "metadata": {"lang": "de"}},
+        headers=ALICE,
+    )
+
+    session = (await client.get(f"/api/v1/sessions/{conversation_id}", headers=ALICE)).json()
+
+    assert session["metadata"] == {"channel": "web", "lang": "de"}
+
+
+async def test_latest_chat_lists_first(client: AsyncClient) -> None:
+    older = await _start_conversation(client, ALICE)
+    newer = await _start_conversation(client, ALICE)
+
+    await client.post(
+        "/api/v1/chat", json={"message": "Back", "conversation_id": older}, headers=ALICE
+    )
+
+    listed = (await client.get("/api/v1/sessions", headers=ALICE)).json()
+    assert [s["id"] for s in listed] == [older, newer]
+    messages = (await client.get(f"/api/v1/sessions/{older}/messages", headers=ALICE)).json()
+    assert len(messages) == 4
+    assert not any(m["archived"] for m in messages)

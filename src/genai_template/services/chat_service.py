@@ -81,6 +81,7 @@ class ChatService:
         message: str,
         user_id: str,
         conversation_id: uuid.UUID | None = None,
+        metadata: dict[str, object] | None = None,
     ) -> tuple[uuid.UUID, QAAnswer]:
         """Process a chat message and return a structured response.
 
@@ -89,6 +90,9 @@ class ChatService:
             user_id: Authenticated user identifier.
             conversation_id: Existing conversation UUID, or None to create a
                 new conversation.
+            metadata: Optional extra data from the request (for example
+                {"channel": "web"}). Saved on the conversation; later turns
+                add to it (see ConversationManager.save_turn()).
 
         Returns:
             A (conversation_id, QAAnswer) tuple. conversation_id is the real ID
@@ -130,6 +134,7 @@ class ChatService:
                 tokens_in=usage.input_tokens,
                 tokens_out=usage.output_tokens,
                 latency_ms=latency_ms,
+                metadata=metadata,
                 # To track cost in USD, add a cost= argument here; per-token
                 # prices are on your LLM provider's pricing page.
             )
@@ -168,6 +173,7 @@ class ChatService:
         message: str,
         user_id: str,
         conversation_id: uuid.UUID | None = None,
+        metadata: dict[str, object] | None = None,
     ) -> AsyncIterator[StreamEvent]:
         """Stream a chat response as it is written, piece by piece.
 
@@ -223,6 +229,7 @@ class ChatService:
                     tokens_in=usage.input_tokens,
                     tokens_out=usage.output_tokens,
                     latency_ms=latency_ms,
+                    metadata=metadata,
                 )
 
             logger.info(
