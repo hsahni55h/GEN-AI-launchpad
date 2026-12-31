@@ -428,11 +428,13 @@ Prompts support Jinja2 templating. Increment `version` when making changes — t
 from pydantic_ai import RunContext
 from genai_template.agents.base import AgentDeps
 
+
 async def get_invoice(ctx: RunContext[AgentDeps], invoice_id: str) -> dict:
     """Retrieve invoice details by ID. The docstring is the tool description shown to the LLM."""
     # Use ctx.deps to access vector_store, conversation_manager, etc.
     result = await ctx.deps.vector_store.search(f"invoice {invoice_id}", top_k=1)
     return {"invoice_id": invoice_id, "details": result}
+
 
 # Register on your agent:
 agent.tool(get_invoice)
@@ -443,7 +445,9 @@ agent.tool(get_invoice)
 1. Implement the `VectorStore` protocol from `src/genai_template/vectorstore/base.py`:
 ```python
 class YourVectorStore:
-    async def search(self, query: str, top_k: int = 5, filters: dict | None = None) -> list[SearchResult]: ...
+    async def search(
+        self, query: str, top_k: int = 5, filters: dict | None = None
+    ) -> list[SearchResult]: ...
     async def upsert(self, documents: list[dict]) -> list[str]: ...
     async def delete(self, ids: list[str]) -> None: ...
     async def count(self) -> int: ...
@@ -655,6 +659,7 @@ uv run pytest tests/unit/test_qa_agent.py -v
 
 ```python
 from pydantic_ai.models.test import TestModel
+
 
 def test_agent_returns_structured_output():
     agent = create_qa_agent(model=TestModel())
