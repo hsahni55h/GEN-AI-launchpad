@@ -746,4 +746,4 @@ Tune `DATABASE__POOL_SIZE` and `DATABASE__MAX_OVERFLOW` to match your worker cou
 
 ## License
 
-MIT
+MIT. See [LICENSE](LICENSE).

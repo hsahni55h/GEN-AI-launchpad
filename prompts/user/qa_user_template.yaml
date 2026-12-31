@@ -12,7 +12,7 @@ model_hints:
   temperature: 0.1
 
 metadata:
-  author: dsdit-chapter
+  author: Himanshu Sahni
   description: User message template for the QA agent — wraps user input with optional context
   tags: [qa, example, user-template]
   created_at: "2024-01-01T00:00:00Z"
