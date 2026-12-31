@@ -102,8 +102,26 @@ class APISettings(BaseModel):
     debug: bool = False
     # Web pages (origins) allowed to call this API from a browser.
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:3000"])
+    # Let browsers send cookies with cross-site calls. This API logs in with
+    # the Authorization header, which doesn't need it, so it is off.
+    cors_allow_credentials: bool = False
     # Every API route starts with this path.
     api_prefix: str = "/api/v1"
+
+    @model_validator(mode="after")
+    def _no_wildcard_origin_with_credentials(self) -> APISettings:
+        """Refuse "*" (any web page) together with cookies.
+
+        That would let any website make logged-in calls for a visitor, and
+        browsers reject it anyway. List the real origins instead.
+        """
+        if self.cors_allow_credentials and "*" in self.cors_origins:
+            raise ValueError(
+                'API__CORS_ORIGINS can\'t contain "*" while API__CORS_ALLOW_CREDENTIALS '
+                "is true. List the exact web pages instead, e.g. "
+                "'[\"https://app.example.com\"]', or turn credentials off."
+            )
+        return self
 
 
 class LLMSettings(BaseModel):

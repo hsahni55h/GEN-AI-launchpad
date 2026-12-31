@@ -108,12 +108,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     container.llm_model()
 
     # ─── Middleware ──────────────────────────────────────────────────────────
+    # Browsers may call the API only from API__CORS_ORIGINS, and only with
+    # the methods and headers this API actually uses.
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.api.cors_origins,
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_credentials=settings.api.cors_allow_credentials,
+        allow_methods=["GET", "POST", "DELETE"],
+        allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+        expose_headers=["X-Request-ID"],
     )
     app.add_middleware(RequestContextMiddleware)
 

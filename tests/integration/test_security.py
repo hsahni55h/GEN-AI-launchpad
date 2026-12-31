@@ -214,3 +214,46 @@ async def test_unsafe_request_id_is_replaced(bad_id: str) -> None:
     returned = response.headers["x-request-id"]
     assert returned != bad_id
     assert uuid.UUID(returned)  # a fresh random id
+
+
+# ─── CORS (bug 27) ───────────────────────────────────────────────────────────
+
+
+def test_wildcard_origin_with_credentials_is_refused() -> None:
+    with pytest.raises(ValueError, match="CORS_ALLOW_CREDENTIALS"):
+        make_settings(api={"cors_origins": ["*"], "cors_allow_credentials": True})
+
+
+def test_wildcard_origin_without_credentials_is_allowed() -> None:
+    settings = make_settings(api={"cors_origins": ["*"]})
+    assert settings.api.cors_allow_credentials is False
+
+
+@pytest.mark.asyncio
+async def test_cors_allows_only_the_listed_origin_methods_and_headers() -> None:
+    settings = make_settings(api={"cors_origins": ["https://app.example.com"]})
+    preflight = {"Access-Control-Request-Method": "POST"}
+    async with client_for(settings) as client:
+        allowed = await client.options(
+            "/api/v1/chat",
+            headers={**preflight, "Origin": "https://app.example.com"},
+        )
+        other_site = await client.options(
+            "/api/v1/chat",
+            headers={**preflight, "Origin": "https://evil.example.com"},
+        )
+        put = await client.options(
+            "/api/v1/chat",
+            headers={"Origin": "https://app.example.com", "Access-Control-Request-Method": "PUT"},
+        )
+
+    assert allowed.status_code == 200
+    assert allowed.headers["access-control-allow-origin"] == "https://app.example.com"
+    assert "access-control-allow-credentials" not in allowed.headers
+    assert set(allowed.headers["access-control-allow-methods"].split(", ")) == {
+        "GET",
+        "POST",
+        "DELETE",
+    }
+    assert other_site.status_code == 400
+    assert put.status_code == 400
