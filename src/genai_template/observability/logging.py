@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TextIO
 
 import structlog
 from structlog.types import EventDict, WrappedLogger
@@ -33,12 +33,15 @@ def _add_otel_context(logger: WrappedLogger, method_name: str, event_dict: Event
     return event_dict
 
 
-def setup_logging(settings: Settings) -> None:
+def setup_logging(settings: Settings, stream: TextIO | None = None) -> None:
     """Configure structlog and stdlib logging based on environment.
 
     Args:
         settings: Application settings, used to determine the current
             environment (dev vs. other) and select the log renderer accordingly.
+        stream: Where log lines are written. Default: standard output.
+            The MCP server passes sys.stderr, because in stdio mode standard
+            output carries the MCP messages and must not contain anything else.
     """
     is_dev = settings.env == "dev"
 
@@ -75,7 +78,7 @@ def setup_logging(settings: Settings) -> None:
             renderer,
         ],
     )
-    handler = logging.StreamHandler(sys.stdout)
+    handler = logging.StreamHandler(stream or sys.stdout)
     handler.setFormatter(formatter)
 
     root_logger = logging.getLogger()
