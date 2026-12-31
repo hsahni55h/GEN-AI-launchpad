@@ -107,7 +107,8 @@ class OrchestrateService:
             conversation_id: Existing conversation UUID, or None to create one.
             fallback_agent: Agent name to use if the router returns an unknown
                 key.  Pass the name of your most general-purpose agent, e.g.
-                "qa".  If None and routing fails, a ValueError is raised.
+                "qa".  If None and routing fails, an AgentRoutingError (502)
+                is raised.
             metadata: Optional extra data from the request. Saved on the
                 conversation and merged with earlier turns' metadata.
 

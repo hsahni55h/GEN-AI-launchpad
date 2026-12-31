@@ -290,19 +290,20 @@ class TestSessionCacheWithFakeRedis:
 
     @pytest.mark.asyncio
     async def test_append_and_get(self, cache) -> None:  # type: ignore[no-untyped-def]
-        """Verify appending and retrieving a single message."""
+        """Verify appending to a cached conversation and reading it back."""
         conv_id = uuid.uuid4()
-        await cache.append_message(conv_id, {"role": "user", "content": "Hello"})
+        await cache.set_messages(conv_id, [{"role": "user", "content": "Hello"}])
+        await cache.append_message(conv_id, {"role": "assistant", "content": "Hi"})
         messages = await cache.get_messages(conv_id)
         assert messages is not None
-        assert len(messages) == 1
-        assert messages[0]["content"] == "Hello"
+        assert [m["content"] for m in messages] == ["Hello", "Hi"]
 
     @pytest.mark.asyncio
     async def test_append_multiple_in_order(self, cache) -> None:  # type: ignore[no-untyped-def]
         """Verify messages are returned in append order."""
         conv_id = uuid.uuid4()
-        for i in range(3):
+        await cache.set_messages(conv_id, [{"role": "user", "content": "msg 0"}])
+        for i in range(1, 3):
             await cache.append_message(conv_id, {"role": "user", "content": f"msg {i}"})
 
         messages = await cache.get_messages(conv_id)
@@ -313,8 +314,9 @@ class TestSessionCacheWithFakeRedis:
     async def test_max_messages_enforced(self, cache) -> None:  # type: ignore[no-untyped-def]
         """Cache should never hold more than max_messages entries."""
         conv_id = uuid.uuid4()
-        # Append 8 messages to a cache with max_messages=5
-        for i in range(8):
+        # 8 messages in total, in a cache with max_messages=5
+        await cache.set_messages(conv_id, [{"role": "user", "content": "msg 0"}])
+        for i in range(1, 8):
             await cache.append_message(conv_id, {"role": "user", "content": f"msg {i}"})
 
         messages = await cache.get_messages(conv_id)
@@ -325,10 +327,17 @@ class TestSessionCacheWithFakeRedis:
         assert messages[-1]["content"] == "msg 7"
 
     @pytest.mark.asyncio
+    async def test_append_to_uncached_conversation_writes_nothing(self, cache) -> None:  # type: ignore[no-untyped-def]
+        """A list holding only the newest messages would pass for the whole history."""
+        conv_id = uuid.uuid4()
+        await cache.append_message(conv_id, {"role": "user", "content": "Hello"})
+        assert await cache.get_messages(conv_id) is None
+
+    @pytest.mark.asyncio
     async def test_set_messages_replaces_existing(self, cache) -> None:  # type: ignore[no-untyped-def]
         """Verify set_messages replaces all previous entries."""
         conv_id = uuid.uuid4()
-        await cache.append_message(conv_id, {"role": "user", "content": "old msg"})
+        await cache.set_messages(conv_id, [{"role": "user", "content": "old msg"}])
         # Replace with new messages
         new_msgs = [{"role": "summary", "content": "compressed history"}]
         await cache.set_messages(conv_id, new_msgs)
@@ -342,7 +351,7 @@ class TestSessionCacheWithFakeRedis:
     async def test_invalidate_removes_key(self, cache) -> None:  # type: ignore[no-untyped-def]
         """Verify invalidate removes the conversation from cache."""
         conv_id = uuid.uuid4()
-        await cache.append_message(conv_id, {"role": "user", "content": "hi"})
+        await cache.set_messages(conv_id, [{"role": "user", "content": "hi"}])
         await cache.invalidate(conv_id)
         result = await cache.get_messages(conv_id)
         assert result is None

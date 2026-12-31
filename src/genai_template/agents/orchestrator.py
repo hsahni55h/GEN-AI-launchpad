@@ -277,7 +277,7 @@ class AgentOrchestrator:
                 the router sees no history.
             fallback_agent: Name of the agent to use if the router returns a
                 `delegate_to` key that isn't in the registry.  If None and the
-                key is missing, a ValueError is raised.  Recommended: set this
+                key is missing, an AgentRoutingError (502) is raised.  Recommended: set this
                 to your most general-purpose agent name.
 
         Returns:

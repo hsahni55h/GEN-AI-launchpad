@@ -338,9 +338,11 @@ class ConversationManager:
     ) -> None:
         """Persist a new message to both Postgres and Redis (write-through).
 
-        The write-through pattern means both stores are always in sync after
-        an append.  If Redis is unavailable, the Postgres write still succeeds
-        (you just lose the cache hit on the next load).
+        The write-through pattern keeps both stores in sync after an append.
+        If the conversation is not cached, only Postgres is written and the
+        next load fills the cache from it.  If Redis is unavailable, the
+        Postgres write still succeeds (you just lose the cache hit on the
+        next load).
 
         Metadata fields (tokens_in, tokens_out, cost, latency_ms) are stored
         in Postgres only — they're not cached in Redis because they're for

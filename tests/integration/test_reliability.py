@@ -258,6 +258,55 @@ async def test_chat_works_when_redis_is_down(
     )
 
 
+class FlappingRedis:
+    """A Redis client that can be switched off and on, like a Redis that restarts."""
+
+    def __init__(self, real: Any) -> None:
+        self.real = real
+        self.down = False
+
+    def __getattr__(self, name: str) -> Any:
+        if not self.down:
+            return getattr(self.real, name)
+
+        def fail(*args: Any, **kwargs: Any) -> Any:
+            raise RedisConnectionError("Redis is down")
+
+        return fail
+
+
+async def test_redis_coming_back_mid_turn_does_not_hide_older_history(
+    async_client: AsyncClient,
+) -> None:
+    """Redis is down when a turn loads its history and back up when it saves.
+
+    The save must not start a new cached list holding only that turn: the
+    next turn would read it as the whole conversation and lose the rest.
+    """
+    container = _container(async_client)
+    redis = FlappingRedis(container.redis_client())
+    container.redis_client.override(providers.Object(redis))
+    fake = FakeQAModel(answers=["First.", "Second.", "Third."])
+
+    def run(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        redis.down = False  # Redis is back while the model is answering.
+        return fake.run(messages, info)
+
+    with container.qa_agent().override(model=FunctionModel(run)):
+        first = await async_client.post(CHAT, json={"message": "One"})
+        conversation_id = first.json()["conversation_id"]
+        # The cached copy has expired and Redis is down when turn 2 starts.
+        await redis.real.flushall()
+        redis.down = True
+        await async_client.post(CHAT, json={"message": "Two", "conversation_id": conversation_id})
+        third = await async_client.post(
+            CHAT, json={"message": "Three", "conversation_id": conversation_id}
+        )
+
+    assert third.status_code == 200
+    assert "One" in str(fake.calls[2])
+
+
 # ─── /ready really checks its dependencies (bug 17) ──────────────────────────
 
 

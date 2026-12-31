@@ -31,11 +31,13 @@ We now use a Redis List, where each message is one element:
 
     CURRENT (efficient):
         get_messages()   → LRANGE key 0 -1   → O(n) but unavoidable for a read
-        append_message() → RPUSH key msg
+        append_message() → RPUSHX key msg
                            LTRIM key -max -1  → O(1) per append
                            EXPIRE key ttl
 
-    RPUSH appends to the right end of the list in O(1).
+    RPUSHX appends to the right end of the list in O(1), but only if the
+    list already exists (a missing list is filled from the database on the
+    next load, never started with just the newest messages).
     LTRIM removes elements outside the window in O(n_removed).  Since we
     trim to keep the last N messages, it only removes the single oldest
     message once the list is full — effectively O(1) in steady state.
@@ -181,14 +183,17 @@ class SessionCache:
         conversation_id: uuid.UUID,
         message: MessageDict,
     ) -> None:
-        """Append a single message to the cached session.
+        """Append a single message to the cached session, if it is cached.
 
-        Uses RPUSH to add the message to the end of the Redis List (O(1)),
+        Uses RPUSHX to add the message to the end of the Redis List (O(1)),
         then LTRIM to enforce the max_messages window, then EXPIRE to
         refresh the session TTL.
 
-        This replaces the old read-modify-write pattern with three
-        atomic Redis commands.  Each command is O(1) in steady state.
+        If the conversation is not in the cache (never loaded, expired, or
+        Redis was down when it was loaded), nothing is written. A new list
+        here would hold only the newest messages, and the next load would
+        take it as the whole history. Instead, the next load misses and
+        reads the full history from the database.
 
         Args:
             conversation_id: The conversation to append to.
@@ -199,9 +204,11 @@ class SessionCache:
         # Serialise the message to a JSON string (one list element)
         serialised = json.dumps(message, default=str)
 
-        # RPUSH: append to the right end of the list.
-        # If the key doesn't exist, Redis creates it automatically.
-        await _awaitable(self._redis.rpush(key, serialised))
+        # RPUSHX: append to the right end of the list, only if it exists.
+        length: int = await _awaitable(self._redis.rpushx(key, serialised))
+        if length == 0:
+            logger.debug("Not cached, append skipped", conversation_id=str(conversation_id))
+            return
 
         # LTRIM: keep only the last max_messages elements.
         # Once the list is at capacity (max_messages), each new RPUSH is
