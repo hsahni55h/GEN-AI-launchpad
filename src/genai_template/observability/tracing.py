@@ -1,9 +1,31 @@
-"""OpenTelemetry tracing setup with Arize Phoenix + OpenInference instrumentation.
+"""Tracing: records each request and LLM call and sends it to Arize Phoenix.
 
-Configures:
-- TracerProvider with OTLP exporter pointing to Phoenix.
-- OpenInference instrumentors for Pydantic AI, FastAPI, httpx.
-- Utility decorator and context manager for custom spans.
+A "trace" is a timeline of one request: which route ran, which LLM calls it
+made, which tools it used and how long each step took. Phoenix is a free web
+app that shows these timelines.
+
+ON AND OFF
+───────────────────────────────────────────────────────────────────────────────
+Tracing is OFF by default. Turn it on with one setting:
+
+    PHOENIX__ENABLED=true
+    PHOENIX_COLLECTOR_ENDPOINT=http://localhost:6006/v1/traces   (the default)
+
+Start Phoenix first (e.g. `docker run -p 6006:6006 arizephoenix/phoenix`),
+otherwise the exporter logs a "connection refused" error for every batch.
+
+When it is off, nothing here runs: no exporter, no background thread, no
+network calls. start_span() and @traced still work; they just record nothing.
+
+Nothing happens on import either. create_app() in main.py calls
+setup_tracing() and instrument_app(), and the server builds the app with
+`uvicorn --factory genai_template.main:create_app`.
+
+WHAT IS HERE
+───────────────────────────────────────────────────────────────────────────────
+- setup_tracing():  creates the exporter that sends traces to Phoenix.
+- instrument_app(): turns on automatic tracing for FastAPI, httpx and Pydantic AI.
+- start_span() / @traced: add your own named step to the timeline.
 """
 
 from __future__ import annotations
@@ -30,7 +52,7 @@ _tracer_provider: TracerProvider | None = None
 
 
 def setup_tracing(settings: Settings) -> TracerProvider | None:
-    """Initialize OTel tracing with Phoenix OTLP exporter.
+    """Start sending traces to Phoenix, if PHOENIX__ENABLED is true.
 
     Args:
         settings: Application settings containing the Phoenix tracing
@@ -62,9 +84,10 @@ def setup_tracing(settings: Settings) -> TracerProvider | None:
 
 
 def instrument_app(app: FastAPI) -> None:
-    """Register instrumentors for automatic span capture.
+    """Turn on automatic tracing for FastAPI, httpx and Pydantic AI.
 
-    All LLM calls, tool executions, retrievals, and HTTP calls are traced automatically.
+    Only call this after setup_tracing() returned a provider (main.py does
+    this); with tracing off there is nothing to send the spans to.
 
     Args:
         app: The FastAPI application instance to instrument.

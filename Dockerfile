@@ -47,7 +47,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD python -c "import httpx; r = httpx.get('http://localhost:8000/api/v1/health'); r.raise_for_status()"
 
 # Production entrypoint: gunicorn with uvicorn workers
-ENTRYPOINT ["gunicorn", "genai_template.main:app", \
+ENTRYPOINT ["gunicorn", "genai_template.main:create_app()", \
     "-k", "uvicorn.workers.UvicornWorker", \
     "-w", "4", \
     "-b", "0.0.0.0:8000", \

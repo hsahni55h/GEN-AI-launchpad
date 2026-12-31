@@ -1,55 +1,75 @@
-"""Azure AI Search adapter — hybrid search (BM25 + vector + semantic ranker).
+"""Azure AI Search store: an empty skeleton, NOT BUILT YET.
 
-This is the default vector store. It supports pure vector search
-(embedding-based similarity), hybrid search (BM25 keyword + vector), and a
-semantic ranker (Azure's built-in re-ranking for improved relevance). To use:
-install the [azure] extra (`uv sync --extra azure`) and provide
-AZURE_SEARCH_ENDPOINT and AZURE_SEARCH_API_KEY in environment variables.
+Picking it (VECTOR_STORE__PROVIDER=azure_search) stops with a
+NotImplementedError that points here. It used to quietly return no results,
+which looked like "nothing found" and hid the problem. Until you build it, use
+the default in_memory store (vectorstore/in_memory.py).
+
+───────────────────────────────────────────────────────────────────────────────
+HOW TO BUILD IT
+───────────────────────────────────────────────────────────────────────────────
+1. Install the Azure client library:   uv sync --extra azure
+2. In the Azure portal, create a search index (default name "knowledge-base")
+   with these fields:
+       id         string, key
+       content    string, searchable
+       source     string, filterable
+       embedding  collection of single-precision numbers (a vector field) whose
+                  size matches EMBEDDING__DIMENSIONS
+3. Set AZURE_SEARCH_ENDPOINT, AZURE_SEARCH_API_KEY and a real embedding model
+   (EMBEDDING__PROVIDER=openai or azure_openai; the fake one gives all-zero
+   vectors, which a vector search cannot rank).
+4. Fill in the three methods below. Each one has the Azure calls to make.
+   Ingestion already puts each chunk's vector in document["embedding"].
+   search() only gets the query text, so it must embed the query itself: give
+   this class an EmbeddingService and pass it in from containers.py.
+5. Delete the `raise` in __init__ and build the client there (example below).
+6. Check it with the same steps as tests/unit/test_vector_store.py.
+
+Any other store (Qdrant, pgvector, Pinecone, ...) is built the same way: a
+class with these three async methods (see vectorstore/base.py), plus one
+branch in _build_vector_store() in containers.py.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from genai_template.observability.logging import get_logger
 from genai_template.vectorstore.base import SearchResult
 
 if TYPE_CHECKING:
     from genai_template.settings import VectorStoreSettings
 
-logger = get_logger(__name__)
+NOT_BUILT_MESSAGE = (
+    "The azure_search vector store is not built yet; it is an empty skeleton. "
+    "Use VECTOR_STORE__PROVIDER=in_memory for now, or build it by following the "
+    "steps at the top of src/genai_template/vectorstore/azure_search.py."
+)
 
 
 class AzureAISearchStore:
-    """Azure AI Search adapter implementing the VectorStore protocol."""
+    """Skeleton of a VectorStore backed by Azure AI Search. Not built yet.
+
+    Raises NotImplementedError as soon as it is created, so nobody mistakes it
+    for a working store. See the module docstring for how to finish it.
+    """
 
     def __init__(self, settings: VectorStoreSettings) -> None:
-        self._settings = settings
-        self._client = self._build_client()
+        """Keep the settings. Delete the `raise` once the methods are filled in.
 
-    def _build_client(self) -> object:
-        """Build the Azure Search client. Returns None if credentials not configured."""
-        if not self._settings.azure_search_endpoint or not self._settings.azure_search_api_key:
-            logger.warning(
-                "Azure AI Search credentials not configured — "
-                "search operations will return empty results"
-            )
-            return None
+        Building the client looks like this:
 
-        try:
             from azure.core.credentials import AzureKeyCredential
-            from azure.search.documents import SearchClient
+            from azure.search.documents.aio import SearchClient
 
-            return SearchClient(
-                endpoint=self._settings.azure_search_endpoint,
-                index_name=self._settings.index_name,
-                credential=AzureKeyCredential(self._settings.azure_search_api_key),
+            self._client = SearchClient(
+                endpoint=settings.azure_search_endpoint,
+                index_name=settings.index_name,
+                credential=AzureKeyCredential(settings.azure_search_api_key),
             )
-        except ImportError:
-            logger.error(
-                "azure-search-documents not installed. Install with: uv sync --extra azure"
-            )
-            return None
+        """
+        self._settings = settings
+        raise NotImplementedError(NOT_BUILT_MESSAGE)
 
     async def search(
         self,
@@ -57,69 +77,34 @@ class AzureAISearchStore:
         top_k: int = 5,
         filters: dict[str, object] | None = None,
     ) -> list[SearchResult]:
-        """Perform hybrid search with optional semantic ranking.
+        """Find the chunks that best match `query`. Not built yet.
 
-        Args:
-            query: Natural-language search query.
-            top_k: Maximum number of results to return. Default: 5.
-            filters: Optional metadata filters to narrow the search.
-
-        Returns:
-            Up to top_k SearchResult objects, ordered by relevance.
+        What to do:
+            vector = await self._embedder.embed_text(query)
+            results = await self._client.search(
+                search_text=query,                       # keyword part
+                vector_queries=[VectorizedQuery(          # meaning part
+                    vector=vector, k_nearest_neighbors=top_k, fields="embedding")],
+                query_type="semantic" if self._settings.use_semantic_ranker else "simple",
+                filter=" and ".join(f"{k} eq '{v}'" for k, v in (filters or {}).items()) or None,
+                top=top_k,
+            )
+            then turn each hit into SearchResult(id=..., content=..., score=..., metadata=...).
         """
-        if not self._client:
-            logger.warning("Search client not available — returning empty results")
-            return []
-
-        # TODO: Implement actual Azure AI Search call with:
-        # - Vector query (requires embedding the query first)
-        # - BM25 text search
-        # - Semantic ranker configuration
-        # - Filter expressions from `filters` dict
-        #
-        # Example implementation:
-        # from azure.search.documents.models import VectorizedQuery
-        # vector_query = VectorizedQuery(vector=embedding, k_nearest_neighbors=top_k, fields="embedding")
-        # results = self._client.search(
-        #     search_text=query,
-        #     vector_queries=[vector_query],
-        #     query_type="semantic" if self._settings.use_semantic_ranker else "simple",
-        #     top=top_k,
-        #     filter=filter_expr,
-        # )
-
-        logger.info("Azure AI Search query", query=query, top_k=top_k)
-        return []
+        raise NotImplementedError(NOT_BUILT_MESSAGE)
 
     async def upsert(self, documents: list[dict[str, object]]) -> list[str]:
-        """Upsert documents into the Azure AI Search index.
+        """Add or replace chunks and return their ids. Not built yet.
 
-        Args:
-            documents: Documents to insert or update.
-
-        Returns:
-            List of IDs for the upserted documents.
+        What to do: give every document an "id" if it has none, then call
+        `await self._client.merge_or_upload_documents(documents)` and return the
+        ids of the ones that succeeded.
         """
-        if not self._client:
-            return []
-
-        # TODO: Implement document upload with embeddings
-        # result = self._client.upload_documents(documents)
-        # return [r.key for r in result if r.succeeded]
-
-        logger.info("Upsert called", document_count=len(documents))
-        return []
+        raise NotImplementedError(NOT_BUILT_MESSAGE)
 
     async def delete(self, ids: list[str]) -> None:
-        """Delete documents from the index by ID.
+        """Remove chunks by id. Not built yet.
 
-        Args:
-            ids: IDs of the documents to delete.
+        What to do: `await self._client.delete_documents([{"id": i} for i in ids])`.
         """
-        if not self._client:
-            return
-
-        # TODO: Implement deletion
-        # self._client.delete_documents([{"id": doc_id} for doc_id in ids])
-
-        logger.info("Delete called", id_count=len(ids))
+        raise NotImplementedError(NOT_BUILT_MESSAGE)

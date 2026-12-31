@@ -24,9 +24,9 @@ from genai_template.vectorstore.base import SearchResult
 # whole test run. Tests that check .env loading pass their own file instead.
 Settings.model_config["env_file"] = None
 
-# Some test files import main.py, which builds the app straight away. Switch
-# tracing off so tests never try to send traces to a Phoenix server.
-os.environ.setdefault("PHOENIX__ENABLED", "false")
+# Tracing is off by default; this keeps it off even if your shell turns it on,
+# so tests never try to send traces to a Phoenix server.
+os.environ["PHOENIX__ENABLED"] = "false"
 
 # ─── In-Memory Vector Store Fake ─────────────────────────────────────────────
 

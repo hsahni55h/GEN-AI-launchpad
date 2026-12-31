@@ -34,11 +34,11 @@ store with a local embedding model (e.g. sentence-transformers).
 ───────────────────────────────────────────────────────────────────────────────
 HOW TO TURN IT ON
 ───────────────────────────────────────────────────────────────────────────────
-Set this in your .env file (or as an environment variable):
+It is the default (VECTOR_STORE__PROVIDER=in_memory), so there is nothing to
+do. containers.py builds it in _build_vector_store().
 
-    VECTOR_STORE__PROVIDER=in_memory
-
-In containers.py, the factory already handles "in_memory" via build_vector_store().
+Because it matches keywords, it ignores the "embedding" vector that ingestion
+attaches to each chunk, so the free "fake" embedding provider is all it needs.
 """
 
 from __future__ import annotations
@@ -159,7 +159,8 @@ class InMemoryVectorStore:
         """Store documents in memory.
 
         Each document dict must have a "content" key.  An "id" key is optional
-        — one is generated if not provided.  All other keys are stored as metadata.
+        — one is generated if not provided.  All other keys are stored as metadata
+        (except "embedding", which keyword search does not need).
 
         Args:
             documents: List of dicts with at least {"content": "..."}.
@@ -179,8 +180,9 @@ class InMemoryVectorStore:
             doc_id = str(doc.get("id") or uuid.uuid4())
             content = str(doc.get("content", ""))
 
-            # Everything that isn't "id" or "content" goes into metadata
-            metadata = {k: v for k, v in doc.items() if k not in ("id", "content")}
+            # Everything else goes into metadata, except the embedding vector:
+            # this store doesn't use it, and it would bloat every search result.
+            metadata = {k: v for k, v in doc.items() if k not in ("id", "content", "embedding")}
 
             self._documents[doc_id] = _StoredDocument(
                 id=doc_id,

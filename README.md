@@ -112,8 +112,8 @@ genai-starter-kit/
 │   │
 │   ├── vectorstore/
 │   │   ├── base.py               # VectorStore protocol (interface definition)
-│   │   ├── in_memory.py          # TF-IDF keyword store — zero deps, dev/test
-│   │   └── azure_search.py       # Azure AI Search adapter — production
+│   │   ├── in_memory.py          # TF-IDF keyword store — zero deps, the default
+│   │   └── azure_search.py       # Azure AI Search skeleton — not built yet, steps inside
 │   │
 │   ├── memory/
 │   │   ├── manager.py            # ConversationManager — Redis + Postgres
@@ -206,6 +206,10 @@ uv sync --all-extras
 cp .env.example .env
 ```
 
+Just want to try it first? Run `make demo`. It starts the API with no API key
+and nothing else to install (fake AI, SQLite file, in-memory stores), so you
+can skip the rest of these steps.
+
 `.env.example` lists every setting with a short explanation. The copy is already
 set up for your laptop (`ENV=dev`, no API key needed to call the API). Open `.env`
 and fill in your credentials. At minimum you need one of:
@@ -242,7 +246,7 @@ The API is now live at **http://localhost:8000**
 
 Browse the auto-generated API docs at **http://localhost:8000/docs**
 
-View LLM traces at **http://localhost:6006**
+View LLM traces at **http://localhost:6006** (set `PHOENIX__ENABLED=true` in `.env` first; tracing is off by default)
 
 ---
 
@@ -352,8 +356,8 @@ Required environment variables per provider:
 ### Switch the Vector Store
 
 ```bash
-VECTOR_STORE__PROVIDER=in_memory      # dev — keyword search, no external service needed
-# VECTOR_STORE__PROVIDER=azure_search  # production — requires Azure credentials
+VECTOR_STORE__PROVIDER=in_memory      # default — keyword search, no external service needed
+# VECTOR_STORE__PROVIDER=azure_search  # not built yet — see vectorstore/azure_search.py
 ```
 
 ### Switch the Embedding Provider
@@ -664,6 +668,7 @@ container.redis_client.override(providers.Object(fakeredis.FakeRedis()))
 ```bash
 make install       # Install all dependencies
 make run           # Start dev server with hot reload (http://localhost:8000)
+make demo          # Run the API with no keys or services (fake AI, SQLite)
 make test          # Run tests with coverage
 make lint          # Check code with ruff
 make fmt           # Auto-format code (ruff)
@@ -696,6 +701,7 @@ make help          # Show all commands
 | `ANTHROPIC_API_KEY` | Anthropic API key (if using Anthropic) |
 | `AZURE_SEARCH_ENDPOINT` | Azure AI Search endpoint (if using Azure Search) |
 | `AZURE_SEARCH_API_KEY` | Azure AI Search API key |
+| `PHOENIX__ENABLED` | `true` to send traces to Phoenix (off by default) |
 | `PHOENIX_COLLECTOR_ENDPOINT` | OTLP endpoint for traces (e.g. `http://phoenix:6006/v1/traces`) |
 
 ### Docker
@@ -712,7 +718,7 @@ docker run -p 8000:8000 --env-file .env genai-template
 
 - **PostgreSQL 16+** — conversation history and prompt overrides
 - **Redis 7+** — session cache
-- **Azure AI Search** (or use `in_memory` for simple deployments)
+- **A vector store** — `in_memory` works today; `azure_search` is a skeleton you finish first
 - **Arize Phoenix** or any OTLP-compatible collector
 
 ### Scaling
@@ -721,7 +727,7 @@ The app is stateless — scale horizontally behind a load balancer. Session stat
 
 ```bash
 # Production: run with gunicorn
-gunicorn genai_template.main:app \
+gunicorn "genai_template.main:create_app()" \
   -w 4 \
   -k uvicorn.workers.UvicornWorker \
   --bind 0.0.0.0:8000

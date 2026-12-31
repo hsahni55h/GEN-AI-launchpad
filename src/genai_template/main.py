@@ -7,6 +7,12 @@ Creates and configures the application:
 3. Instantiates the DI container
 4. Registers middleware, exception handlers, and routers
 5. Uses async lifespan for resource init/teardown
+
+There is no module-level `app` object: importing this file does nothing.
+Servers call create_app() themselves:
+
+    uvicorn --factory genai_template.main:create_app
+    gunicorn "genai_template.main:create_app()" -k uvicorn.workers.UvicornWorker
 """
 
 from __future__ import annotations
@@ -66,7 +72,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # ─── Auth safety check (stop here rather than start an unprotected app) ──
     check_auth_settings(settings)
 
-    setup_tracing(settings)
+    # Does nothing unless PHOENIX__ENABLED is true.
+    tracing_on = setup_tracing(settings) is not None
 
     # ─── FastAPI app ─────────────────────────────────────────────────────────
     app = FastAPI(
@@ -109,11 +116,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # ─── OpenInference instrumentation (auto-traces LLM, HTTP, etc.) ─────────
     # Wraps every request/response so it shows up as a trace in Phoenix, with no
-    # per-route tracing code needed.
-    instrument_app(app)
+    # per-route tracing code needed. Skipped when tracing is off.
+    if tracing_on:
+        instrument_app(app)
 
     return app
-
-
-# Uvicorn entrypoint — `uvicorn genai_template.main:app --reload`
-app = create_app()
