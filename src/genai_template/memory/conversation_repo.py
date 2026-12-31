@@ -93,6 +93,7 @@ class ConversationRepo:
         self,
         user_id: str,
         limit: int = 20,
+        offset: int = 0,
     ) -> list[Conversation]:
         """Fetch a user's conversations ordered by most recently updated.
 
@@ -104,6 +105,8 @@ class ConversationRepo:
         Args:
             user_id: The user whose conversations to fetch.
             limit: Maximum number of conversations to return.  Default 20.
+            offset: How many conversations to skip first, for paging.
+                Default 0. Page 2 of 20 is limit=20, offset=20.
 
         Returns:
             List of Conversation objects (no .messages), newest first.
@@ -117,8 +120,10 @@ class ConversationRepo:
             stmt = (
                 select(Conversation)
                 .where(Conversation.user_id == user_id)
-                .order_by(Conversation.updated_at.desc())
+                # id breaks ties, so paging is stable when two times are equal.
+                .order_by(Conversation.updated_at.desc(), Conversation.id)
                 .limit(limit)
+                .offset(offset)
             )
             result = await session.execute(stmt)
             return list(result.scalars().all())

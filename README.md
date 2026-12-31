@@ -91,7 +91,7 @@ genai-starter-kit/
 │   │       ├── chat.py           # POST /chat, /chat/stream, /chat/orchestrate, /chat/fan-out
 │   │       ├── ingest.py         # POST /ingest, DELETE /ingest/{source}
 │   │       ├── sessions.py       # GET /sessions, DELETE /sessions/{id}
-│   │       └── health.py         # GET /health, /health/ready
+│   │       └── health.py         # GET /api/v1/health, /api/v1/ready
 │   │
 │   ├── agents/
 │   │   ├── base.py               # AgentDeps — shared dependency dataclass
@@ -265,14 +265,19 @@ View LLM traces at **http://localhost:6006** (set `PHOENIX__ENABLED=true` in `.e
 ```bash
 curl -X POST http://localhost:8000/api/v1/chat \
   -H "Content-Type: application/json" \
-  -d '{"message": "What is the refund policy?", "session_id": "user-123"}'
+  -d '{"message": "What is the refund policy?"}'
 ```
+
+The reply has a `conversation_id`. Send it back with the next message to
+continue the same conversation:
+`{"message": "And for sale items?", "conversation_id": "<id from the reply>"}`.
+Unknown fields are rejected with a 422, so a typo can't be silently ignored.
 
 **Example — orchestrated (router picks the right agent):**
 ```bash
 curl -X POST http://localhost:8000/api/v1/chat/orchestrate \
   -H "Content-Type: application/json" \
-  -d '{"message": "I need help with my invoice", "session_id": "user-123"}'
+  -d '{"message": "I need help with my invoice", "fallback_agent": "qa"}'
 ```
 
 ### RAG — Ingest Documents
@@ -303,15 +308,17 @@ curl -X POST http://localhost:8000/api/v1/chat \
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `GET` | `/api/v1/sessions` | List active sessions |
+| `GET` | `/api/v1/sessions` | List your conversations, newest first (`?limit=20&offset=0`) |
+| `GET` | `/api/v1/sessions/{id}` | One conversation |
+| `GET` | `/api/v1/sessions/{id}/messages` | Its messages, oldest first |
 | `DELETE` | `/api/v1/sessions/{id}` | Delete a session and its history |
 
 ### Health
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `GET` | `/health` | Basic liveness check (load balancer probe) |
-| `GET` | `/health/ready` | Readiness check (verifies DB + Redis are reachable) |
+| `GET` | `/api/v1/health` | Basic liveness check (load balancer probe) |
+| `GET` | `/api/v1/ready` | Readiness check (verifies DB + Redis are reachable) |
 
 ---
 
