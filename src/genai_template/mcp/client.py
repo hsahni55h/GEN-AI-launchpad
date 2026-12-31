@@ -1,61 +1,30 @@
-"""MCP client builder — converts config into Pydantic AI MCP server connections.
+"""Connect your agents to external MCP servers, so they can use those servers' tools.
 
-This module is the bridge between your YAML configuration and Pydantic AI's
-MCP support.  It takes a list of MCPServerConfig objects (from settings) and
-returns ready-to-use Pydantic AI MCP server objects that you can pass directly
-to any Agent via its `toolsets` parameter (each MCP server is one toolset).
+What it is:
+    MCP (Model Context Protocol) is a standard way for AI apps to share tools.
+    Many ready-made MCP servers exist (GitHub, file system, Slack, ...). This
+    file turns the server list in your settings into pydantic-ai MCP server
+    objects. Give them to an agent and the LLM sees their tools next to the
+    agent's own tools, and can call them the same way.
 
-───────────────────────────────────────────────────────────────────────────────
-HOW THIS FITS INTO THE AGENT LIFECYCLE
-───────────────────────────────────────────────────────────────────────────────
-Pydantic AI agents discover MCP tools at the start of each run, not at
-creation time.  So the flow is:
+When to use it:
+    When you want an agent to use tools someone else already built, without
+    writing the tool code yourself. If no servers are set, nothing happens.
 
-    1.  App starts → build_mcp_servers() creates MCPServer objects from config
-    2.  DI container passes them to create_qa_agent(mcp_servers=...)
-    3.  Agent is created with toolsets=[server1, server2, ...]
-    4.  User sends a message → agent.run(message, deps=deps)
-    5.  Pydantic AI connects to each MCP server, lists its tools
-    6.  The LLM sees ALL tools (both regular tools AND MCP tools) in one list
-    7.  LLM decides which tools to call — it cannot tell the difference between
-        a regular tool and an MCP tool
-    8.  After the run, Pydantic AI closes the MCP connections cleanly
+How to use it:
+    Set MCP__ENABLED=true and MCP__CLIENT_SERVERS (see settings.py).
+    containers.py already calls build_mcp_servers() once at start-up and passes
+    the result to create_qa_agent(). The agent connects to each server and
+    lists its tools when a run starts.
 
-───────────────────────────────────────────────────────────────────────────────
-HOW TO USE IN AN AGENT FACTORY
-───────────────────────────────────────────────────────────────────────────────
-Agent factories (like create_qa_agent) accept an optional `mcp_servers`
-parameter.  Pass the list from the DI container:
+        servers = build_mcp_servers(settings.mcp.client_servers, settings.mcp.enabled)
+        agent = Agent(model, toolsets=servers)
 
-    # In containers.py — already wired for you
-    mcp_servers = providers.Singleton(
-        build_mcp_servers,
-        configs=settings.provided.mcp.client_servers,
-        enabled=settings.provided.mcp.enabled,
-    )
-    qa_agent = providers.Singleton(
-        create_qa_agent,
-        model=llm_model,
-        mcp_servers=mcp_servers,
-    )
-
-    # In your agent factory — pattern already applied to create_qa_agent
-    def create_my_agent(model, mcp_servers=None):
-        agent = Agent(model, output_type=MyOutput, toolsets=mcp_servers or [])
-        ...
-
-───────────────────────────────────────────────────────────────────────────────
-REAL-WORLD EXAMPLES
-───────────────────────────────────────────────────────────────────────────────
-After adding to your config (see mcp/settings.py for full config reference),
-your agent can use these tools like any other:
-
-    GitHub server → tools: create_issue, search_repos, get_file_contents, ...
-    Filesystem server → tools: read_file, write_file, list_directory, ...
-    Postgres server → tools: query, describe_table, list_tables, ...
-    Slack server → tools: send_message, list_channels, get_thread, ...
-
-The LLM decides when to call them based on the user's message.
+How to change it:
+    To give another agent these tools, add an `mcp_servers` argument to its
+    factory, pass `toolsets=mcp_servers or []` to Agent, and wire it in
+    containers.py like the QA agent. To support a new transport, add a branch
+    to _build_one_server().
 """
 
 from __future__ import annotations
@@ -69,8 +38,8 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-# Type alias — avoid importing pydantic_ai.mcp at the top level so the app
-# still starts even if mcp_servers is empty (no MCP packages loaded unnecessarily)
+# Plain alias instead of the real class: pydantic_ai.mcp is only imported when a
+# server is actually configured, so the app runs without the "mcp" extra.
 MCPServer = Any
 
 
@@ -78,34 +47,32 @@ def build_mcp_servers(
     configs: list[MCPServerConfig],
     enabled: bool = True,
 ) -> list[MCPServer]:
-    """Convert a list of MCPServerConfig objects into Pydantic AI MCP server instances.
+    """Build one pydantic-ai MCP server object per entry in the settings.
 
-    This is the single entry point for MCP client setup.  Call it once at
-    startup (via the DI container Singleton provider) and reuse the result.
-
-    When `enabled` is False or `configs` is empty, returns an empty list
-    immediately — no packages are imported and no processes are spawned.
-    This means MCP can be toggled off in CI (MCP__ENABLED=false) without code changes.
+    Call it once at start-up and reuse the result. When `enabled` is False or
+    the list is empty it returns [] right away, without importing anything.
+    An entry that is missing its `command` (stdio) or `url` (http) is skipped
+    with a warning in the log, so one bad entry doesn't stop the app.
 
     Args:
-        configs: List of server configurations from MCPSettings.client_servers.
-        enabled: Master switch from MCPSettings.enabled.  Set False to disable
-            all MCP integration without removing the config.
+        configs: The servers from MCP__CLIENT_SERVERS.
+        enabled: The MCP__ENABLED switch.
 
     Returns:
-        List of Pydantic AI MCPServer objects ready to pass to Agent(toolsets=...).
-        Returns [] if disabled or no configs provided.
+        Objects to pass to Agent(toolsets=...), or [] when MCP is off.
 
     Raises:
-        ImportError: If the MCP extra is not installed (`uv sync --extra mcp`).
-        ValueError: If a config has invalid field combinations (e.g., stdio
-            transport with no command, or http transport with no url).
+        ImportError: If the "mcp" extra is not installed (`uv sync --extra mcp`).
+
+    Example:
+        servers = build_mcp_servers(settings.mcp.client_servers, settings.mcp.enabled)
+        agent = Agent(model, toolsets=servers)
     """
     if not enabled or not configs:
         logger.debug("MCP client disabled or no servers configured", enabled=enabled)
         return []
 
-    # Lazy import — only load pydantic_ai.mcp when actually needed
+    # Import here, not at the top, so the "mcp" extra is only needed when used.
     try:
         from pydantic_ai.mcp import MCPServerStdio, MCPServerStreamableHTTP
     except ImportError as exc:
@@ -134,19 +101,10 @@ def _build_one_server(
     mcp_server_stdio: type,
     mcp_server_streamable_http: type,
 ) -> MCPServer | None:
-    """Build a single MCP server object from its config.
+    """Build one MCP server object, or return None if the entry is incomplete.
 
-    Extracted for testability — the MCP classes are injected so tests can
-    provide fakes without importing pydantic-ai.
-
-    Args:
-        config: The server configuration.
-        mcp_server_stdio: The Pydantic AI stdio server class.
-        mcp_server_streamable_http: The Pydantic AI HTTP server class.
-
-    Returns:
-        A configured MCPServer object, or None if config validation fails
-        (with a warning logged — we prefer degraded operation over hard crash).
+    A skipped entry is logged as a warning. The two pydantic-ai classes are
+    passed in, so tests can pass fakes instead.
     """
     if config.transport == "stdio":
         if not config.command:
@@ -173,6 +131,6 @@ def _build_one_server(
         return mcp_server_streamable_http(config.url)
 
     else:
-        # Should never happen — Pydantic validates the Literal field
+        # Settings validation only allows "stdio" or "http"; this is a safety net.
         logger.warning("Unknown MCP transport, skipping", transport=config.transport)
         return None
