@@ -5,7 +5,7 @@ What it is:
     LLM__MODEL="<provider>:<model name>", the same model string pydantic-ai
     (the agent library we use) understands, so any provider it supports works.
     Examples: "openai:gpt-4o", "anthropic:claude-sonnet-4-5",
-    "google-gla:gemini-2.5-flash", "groq:llama-3.3-70b-versatile",
+    "google:gemini-2.5-flash", "groq:llama-3.3-70b-versatile",
     "azure:gpt-4o" (the part after ":" is your deployment name). "test" is a
     fake model that runs offline with no key (used by `make demo` and tests).
 
@@ -53,7 +53,9 @@ logger = get_logger(__name__)
 # client library. Used only to print a helpful message when it is missing.
 EXTRA_FOR_PROVIDER: dict[str, str] = {
     "anthropic": "anthropic",
+    "google": "google",
     "google-gla": "google",
+    "google-cloud": "google",
     "google-vertex": "google",
     "bedrock": "bedrock",
     "groq": "groq",
@@ -127,12 +129,6 @@ def build_provider(
             return OpenAIProvider(base_url=base_url, api_key=api_key or None)
 
         if api_key:
-            if provider_name in ("google-vertex", "vertexai"):
-                # Vertex and the Gemini API share one provider class; without
-                # vertexai=True the key would quietly go to the Gemini API.
-                from pydantic_ai.providers.google import GoogleProvider
-
-                return GoogleProvider(api_key=api_key, vertexai=True)
             # pydantic-ai types this as the base Provider class, which has no
             # api_key argument; every provider it returns here does accept one.
             return infer_provider_class(provider_name)(api_key=api_key)  # type: ignore[call-arg]

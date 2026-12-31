@@ -71,7 +71,7 @@ async def test_test_model_gives_the_same_answer_every_time() -> None:
     [
         ("openai:gpt-4o", OpenAIChatModel, "openai", "gpt-4o"),
         ("anthropic:claude-sonnet-4-5", AnthropicModel, "anthropic", "claude-sonnet-4-5"),
-        ("google-gla:gemini-2.5-flash", GoogleModel, "google-gla", "gemini-2.5-flash"),
+        ("google:gemini-2.5-flash", GoogleModel, "google", "gemini-2.5-flash"),
         ("groq:llama-3.3-70b-versatile", GroqModel, "groq", "llama-3.3-70b-versatile"),
         # Bedrock model ids contain ":" themselves; only the first one splits.
         ("bedrock:amazon.nova-pro-v1:0", BedrockConverseModel, "bedrock", "amazon.nova-pro-v1:0"),
@@ -93,10 +93,14 @@ def test_model_string_picks_the_right_provider(
 
 @pytest.mark.parametrize(
     ("model_string", "vertex"),
-    [("google-vertex:gemini-2.5-flash", True), ("google-gla:gemini-2.5-flash", False)],
+    [
+        ("google-cloud:gemini-2.5-flash", True),
+        ("google-vertex:gemini-2.5-flash", True),  # older name, still accepted
+        ("google:gemini-2.5-flash", False),
+    ],
 )
-def test_google_key_goes_to_vertex_only_for_google_vertex(model_string: str, vertex: bool) -> None:
-    """Both share GoogleProvider; a key must not switch a Vertex model to the Gemini API."""
+def test_google_key_goes_to_vertex_only_for_google_cloud(model_string: str, vertex: bool) -> None:
+    """A key sent with a Google Cloud (Vertex AI) model must not go to the Gemini API."""
     model = build(LLMSettings(model=model_string, api_key="key"))
     assert isinstance(model, GoogleModel)
     assert model.client._api_client.vertexai is vertex

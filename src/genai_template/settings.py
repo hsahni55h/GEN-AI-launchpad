@@ -247,7 +247,7 @@ class EmbeddingSettings(BaseModel):
         fake                                  no real model, returns zeros; free, offline (default)
         openai:text-embedding-3-small         OpenAI
         azure:<embedding deployment name>     Azure OpenAI
-        google-gla:gemini-embedding-001       Google (needs the google extra)
+        google:gemini-embedding-001           Google (needs the google extra)
         bedrock:amazon.titan-embed-text-v2:0  AWS Bedrock (needs the bedrock extra)
 
     Leave the key, base URL and Azure fields empty to copy them from the LLM

@@ -240,8 +240,8 @@ class ConversationManager:
             role: "user", "assistant", "system" or "summary".
             content: The message text.
             model: The LLM that wrote the reply.
-            tokens_in: Input tokens, from result.usage().input_tokens.
-            tokens_out: Output tokens, from result.usage().output_tokens.
+            tokens_in: Input tokens, from result.usage.input_tokens.
+            tokens_out: Output tokens, from result.usage.output_tokens.
             cost: Estimated cost in USD.
             latency_ms: How long the LLM call took.
             prompt_version: Which version of the prompt was used.
@@ -306,8 +306,8 @@ class ConversationManager:
             create_for_user_id: Set when the conversation is new. It is then
                 created too, titled from user_message.
             model: The LLM that wrote the reply.
-            tokens_in: Input tokens, from result.usage().input_tokens.
-            tokens_out: Output tokens, from result.usage().output_tokens.
+            tokens_in: Input tokens, from result.usage.input_tokens.
+            tokens_out: Output tokens, from result.usage.output_tokens.
             latency_ms: How long the agent call took.
             metadata: The chat request's "metadata". Merged into what earlier
                 turns saved; a repeated key gets the new value.

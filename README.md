@@ -359,7 +359,7 @@ extra install; for others run `uv sync --extra <name>` first.
 ```bash
 LLM__MODEL=openai:gpt-4o-mini                     # OpenAI
 LLM__MODEL=anthropic:claude-sonnet-4-5            # extra: anthropic
-LLM__MODEL=google-gla:gemini-2.5-flash            # extra: google
+LLM__MODEL=google:gemini-2.5-flash                # extra: google
 LLM__MODEL=bedrock:anthropic.claude-3-5-sonnet-20240620-v1:0   # extra: bedrock, uses your AWS login
 LLM__MODEL=groq:llama-3.3-70b-versatile           # extra: groq
 LLM__MODEL=azure:<your deployment>                # also set LLM__AZURE_ENDPOINT

@@ -88,7 +88,7 @@ def create_math_agent(model: Model[Any]) -> Agent[AgentDeps, MathAnswer]:
         result = await agent.run("What is 15% of 80?", deps=deps)
         print(result.output.to_text())
     """
-    agent: Agent[AgentDeps, MathAnswer] = Agent(model, output_type=MathAnswer, tool_retries=2)
+    agent: Agent[AgentDeps, MathAnswer] = Agent(model, output_type=MathAnswer, retries={"tools": 2})
 
     @agent.instructions
     async def load_system_prompt(ctx: RunContext[AgentDeps]) -> str:

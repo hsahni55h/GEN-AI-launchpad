@@ -161,8 +161,8 @@ class ConversationRepo:
             role: "user", "assistant", "system" or "summary".
             content: The message text.
             model: The LLM that wrote the reply.
-            tokens_in: Input tokens, from result.usage().input_tokens.
-            tokens_out: Output tokens, from result.usage().output_tokens.
+            tokens_in: Input tokens, from result.usage.input_tokens.
+            tokens_out: Output tokens, from result.usage.output_tokens.
             cost: Estimated cost in USD.
             latency_ms: How long the LLM call took.
             prompt_version: Which version of the prompt was used.

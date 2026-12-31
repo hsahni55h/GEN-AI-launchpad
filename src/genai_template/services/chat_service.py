@@ -126,7 +126,7 @@ class ChatService:
 
             # Tokens are pieces of words; LLMs count and charge by them. Saving
             # them with each reply lets you query cost and speed later.
-            usage = result.usage()
+            usage = result.usage
 
             # Saved only after the agent succeeded, so a failure saves nothing.
             await self._conversation_manager.save_turn(
@@ -218,7 +218,7 @@ class ChatService:
                 if len(answer) > len(sent) and answer.startswith(sent):
                     yield StreamDelta(answer[len(sent) :])
                 latency_ms = int((time.perf_counter() - start_time) * 1000)
-                usage = stream.usage()
+                usage = stream.usage
 
                 await self._conversation_manager.save_turn(
                     conversation_id,

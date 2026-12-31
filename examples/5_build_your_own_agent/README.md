@@ -121,7 +121,7 @@ def calculate(expression: str) -> str:
 
 def create_math_agent(model: Model[Any]) -> Agent[AgentDeps, MathAnswer]:
     """Build the math helper agent for the given LLM model."""
-    agent: Agent[AgentDeps, MathAnswer] = Agent(model, output_type=MathAnswer, tool_retries=2)
+    agent: Agent[AgentDeps, MathAnswer] = Agent(model, output_type=MathAnswer, retries={"tools": 2})
 
     @agent.instructions
     async def load_system_prompt(ctx: RunContext[AgentDeps]) -> str:
