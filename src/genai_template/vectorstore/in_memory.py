@@ -237,6 +237,9 @@ class InMemoryVectorStore:
             {str(d.metadata["source"]) for d in self._documents.values() if "source" in d.metadata}
         )
 
+    async def ping(self) -> None:
+        """Always reachable: the documents live in this process."""
+
     # ─── Extra Helpers (Not in Protocol) ─────────────────────────────────────
     def count(self) -> int:
         """Return the number of documents currently stored."""

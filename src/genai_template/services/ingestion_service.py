@@ -47,6 +47,7 @@ from typing import TYPE_CHECKING, Literal
 from genai_template.observability.logging import get_logger
 from genai_template.observability.tracing import start_span
 from genai_template.rag.chunker import chunk_document
+from genai_template.vectorstore.base import vector_store_errors
 
 if TYPE_CHECKING:
     from genai_template.rag.embedder import EmbeddingService
@@ -172,11 +173,14 @@ class IngestionService:
                 doc["embedding"] = embedding  # attach the vector
                 documents.append(doc)
 
-            # Step 4 — Upsert into vector store (overwrites an earlier version)
-            ids = await self._vector_store.upsert(documents)
+            # Steps 4 and 5 talk to the store; a failure there becomes a
+            # VectorStoreError (502) instead of an unexplained 500.
+            with vector_store_errors():
+                # Step 4 — Upsert into vector store (overwrites an earlier version)
+                ids = await self._vector_store.upsert(documents)
 
-            # Step 5 — If an earlier version had more chunks, drop the extra ones
-            await self._vector_store.delete_by_source(source, keep_ids=set(ids))
+                # Step 5 — If an earlier version had more chunks, drop the extra ones
+                await self._vector_store.delete_by_source(source, keep_ids=set(ids))
 
             logger.info(
                 "Ingestion complete",
@@ -201,7 +205,8 @@ class IngestionService:
         Returns:
             Number of chunks deleted.  Returns 0 if source not found.
         """
-        removed = await self._vector_store.delete_by_source(source)
+        with vector_store_errors():
+            removed = await self._vector_store.delete_by_source(source)
         if removed == 0:
             logger.warning("delete_document: source not found", source=source)
         else:
@@ -214,4 +219,5 @@ class IngestionService:
         Read from the vector store itself, so it is as lasting as the store
         (the in_memory store forgets everything on restart).
         """
-        return await self._vector_store.list_sources()
+        with vector_store_errors():
+            return await self._vector_store.list_sources()
