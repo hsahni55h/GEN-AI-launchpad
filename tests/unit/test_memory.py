@@ -4,7 +4,8 @@ Coverage:
 - token_utils: estimate_tokens, window_to_token_budget, split_for_summarization
 - session_cache: Redis List operations (append, get, set, invalidate)
 - session: computed properties (total_estimated_tokens, has_summary, is_over_token_budget)
-- manager: load() windowing, summarize_if_needed(), create_conversation() auto-title,
+- manager: load() windowing and ModelMessage replay, save_turn(),
+           summarize_if_needed(), create_conversation() auto-title,
            get_user_conversations()
 
 All Redis operations use fakeredis — no real Redis instance needed.
@@ -19,7 +20,18 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from pydantic_ai import Agent
+from pydantic_ai.messages import (
+    ModelRequest,
+    ModelResponse,
+    SystemPromptPart,
+    TextPart,
+    ToolCallPart,
+    UserPromptPart,
+)
+from pydantic_ai.models.test import TestModel
 
+from genai_template.agents.qa_agent import QAAnswer
 from genai_template.memory.session import Session
 from genai_template.memory.token_utils import (
     SUMMARY_ROLE,
@@ -344,7 +356,7 @@ class FakeRepo:
 
     def __init__(self) -> None:
         self._conversations: dict[uuid.UUID, Any] = {}
-        self._messages: dict[uuid.UUID, list[dict[str, str]]] = {}
+        self._messages: dict[uuid.UUID, list[dict[str, Any]]] = {}
 
     async def create_conversation(self, user_id: str, title: str | None = None) -> Any:
         conv_id = uuid.uuid4()
@@ -365,6 +377,7 @@ class FakeRepo:
             mock_msg = MagicMock()
             mock_msg.role = m["role"]
             mock_msg.content = m["content"]
+            mock_msg.model_messages = m.get("model_messages")
             result.append(mock_msg)
         return result
 
@@ -377,8 +390,24 @@ class FakeRepo:
         mock.content = content
         return mock
 
+    async def add_turn(
+        self,
+        conversation_id: uuid.UUID,
+        messages: list[dict[str, Any]],
+        *,
+        create_for_user_id: str | None = None,
+        title: str | None = None,
+    ) -> None:
+        if create_for_user_id is not None:
+            conv = MagicMock()
+            conv.id = conversation_id
+            conv.user_id = create_for_user_id
+            conv.title = title
+            self._conversations[conversation_id] = conv
+        self._messages.setdefault(conversation_id, []).extend(messages)
+
     async def replace_messages(
-        self, conversation_id: uuid.UUID, new_messages: list[dict[str, str]]
+        self, conversation_id: uuid.UUID, new_messages: list[dict[str, Any]]
     ) -> None:
         self._messages[conversation_id] = list(new_messages)
 
@@ -450,7 +479,9 @@ class TestConversationManagerLoad:
         await fake_cache.set_messages(conv_id, cached_messages)
 
         result = await manager.load(conv_id)
-        assert result == cached_messages
+        assert len(result) == 1
+        assert isinstance(result[0], ModelRequest)
+        assert result[0].parts[0].content == "cached message"
 
     @pytest.mark.asyncio
     async def test_load_falls_back_to_db_on_cache_miss(
@@ -462,7 +493,8 @@ class TestConversationManagerLoad:
 
         result = await manager.load(conv.id)
         assert len(result) == 1
-        assert result[0]["content"] == "hello from DB"
+        assert isinstance(result[0], ModelRequest)
+        assert result[0].parts[0].content == "hello from DB"
 
     @pytest.mark.asyncio
     async def test_load_applies_token_windowing(self, manager, fake_cache) -> None:  # type: ignore[no-untyped-def]
@@ -477,7 +509,91 @@ class TestConversationManagerLoad:
         # Should have fewer than 20 messages
         assert len(result) < 20
         # Most recent message should still be there
-        assert result[-1] == many_messages[-1]
+        assert isinstance(result[-1], ModelResponse)
+        assert result[-1].parts[0].content == many_messages[-1]["content"]
+        # A trimmed history never starts with a reply whose question was cut off
+        assert isinstance(result[0], ModelRequest)
+
+
+class TestConversationManagerSaveTurn:
+    """save_turn() stores both sides of a turn so load() can replay them exactly."""
+
+    @staticmethod
+    async def _run_turn(message: str) -> Any:
+        agent: Agent[None, QAAnswer] = Agent(TestModel(seed=0), output_type=QAAnswer)
+        return await agent.run(message)
+
+    @pytest.mark.asyncio
+    async def test_saved_turn_loads_back_as_the_same_model_messages(
+        self, manager, fake_repo, fake_cache
+    ) -> None:  # type: ignore[no-untyped-def]
+        """Store -> load round trip, both from Redis and from the database."""
+        conv_id = uuid.uuid4()
+        result = await self._run_turn("What is X?")
+
+        await manager.save_turn(
+            conv_id,
+            user_message="What is X?",
+            reply=result.output.to_text(),
+            new_messages=result.new_messages(),
+            create_for_user_id="user-1",
+        )
+
+        assert await manager.load(conv_id) == result.new_messages()
+        await fake_cache.invalidate(conv_id)
+        assert await manager.load(conv_id) == result.new_messages()
+
+        rows = fake_repo._messages[conv_id]
+        assert [(r["role"], r["content"]) for r in rows] == [
+            ("user", "What is X?"),
+            ("assistant", "a"),
+        ]
+        assert rows[0]["created_at"] < rows[1]["created_at"]
+        assert fake_repo._conversations[conv_id].title == "What is X?"
+
+    @pytest.mark.asyncio
+    async def test_text_only_skips_saved_tool_calls(self, manager) -> None:  # type: ignore[no-untyped-def]
+        conv_id = uuid.uuid4()
+        result = await self._run_turn("What is X?")
+        await manager.save_turn(
+            conv_id,
+            user_message="What is X?",
+            reply="a",
+            new_messages=result.new_messages(),
+            create_for_user_id="user-1",
+        )
+
+        history = await manager.load(conv_id, text_only=True)
+
+        assert [type(m) for m in history] == [ModelRequest, ModelResponse]
+        assert history[0].parts[0].content == "What is X?"
+        assert history[1].parts == [TextPart(content="a")]
+        assert not any(isinstance(p, ToolCallPart) for m in history for p in m.parts)
+
+    @pytest.mark.asyncio
+    async def test_summary_is_replayed_as_a_system_note(self, manager, fake_cache) -> None:  # type: ignore[no-untyped-def]
+        conv_id = uuid.uuid4()
+        await fake_cache.set_messages(
+            conv_id,
+            [
+                make_summary_message("They talked about X."),
+                _msg("assistant", "orphan reply"),
+                _msg("user", "And Y?"),
+            ],
+        )
+
+        history = await manager.load(conv_id)
+
+        # Summary kept, the reply without its question dropped, then the user turn
+        assert isinstance(history[0].parts[0], SystemPromptPart)
+        assert "They talked about X." in history[0].parts[0].content
+        assert isinstance(history[1].parts[0], UserPromptPart)
+        assert len(history) == 2
+
+    def test_token_estimate_counts_saved_model_messages(self) -> None:
+        short = {"role": "assistant", "content": "a"}
+        with_tools = {**short, "model_messages": [{"parts": [{"content": "x" * 400}]}]}
+        assert estimate_message_tokens(with_tools) > estimate_message_tokens(short) + 50
 
 
 class TestConversationManagerCreateConversation:

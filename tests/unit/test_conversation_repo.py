@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -84,3 +85,33 @@ async def test_delete_nonexistent_conversation(repo: ConversationRepo) -> None:
     """Verify deleting a non-existent conversation returns False."""
     deleted = await repo.delete_conversation(uuid.uuid4())
     assert deleted is False
+
+
+@pytest.mark.asyncio
+async def test_get_messages_returns_the_newest_rows_oldest_first(repo: ConversationRepo) -> None:
+    conversation = await repo.create_conversation(user_id="user-1")
+    start = datetime.now(UTC)
+    await repo.add_turn(
+        conversation.id,
+        [
+            {"role": "user", "content": f"m{i}", "created_at": start + timedelta(seconds=i)}
+            for i in range(5)
+        ],
+    )
+
+    messages = await repo.get_messages(conversation.id, limit=3)
+
+    assert [m.content for m in messages] == ["m2", "m3", "m4"]
+
+
+@pytest.mark.asyncio
+async def test_replace_messages_keeps_the_order(repo: ConversationRepo) -> None:
+    conversation = await repo.create_conversation(user_id="user-1")
+    new_messages = [{"role": "summary", "content": "s"}] + [
+        {"role": "user", "content": f"m{i}"} for i in range(20)
+    ]
+
+    await repo.replace_messages(conversation.id, new_messages)  # type: ignore[arg-type]
+
+    messages = await repo.get_messages(conversation.id)
+    assert [m.content for m in messages] == ["s"] + [f"m{i}" for i in range(20)]

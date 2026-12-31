@@ -53,7 +53,8 @@ messages are replaced by a single "summary" turn.  We use the role
 
 from __future__ import annotations
 
-from typing import TypedDict
+import json
+from typing import Any, TypedDict
 
 # ─── Constants ───────────────────────────────────────────────────────────────
 # Characters per token — the conversion factor used throughout this module.
@@ -69,15 +70,25 @@ SUMMARY_ROLE: str = "summary"
 
 # ─── Type Alias for Message Dicts ────────────────────────────────────────────
 class MessageDict(TypedDict, total=False):
-    """Type hint for the dict format Pydantic AI and our persistence layer use.
+    """One saved message (one row of the messages table) as a plain dict.
 
-    Both the cache (Redis) and the agent (message_history parameter) work
-    with plain Python dicts in this shape:
-        {"role": "user", "content": "Hello"}
+    The Redis cache and the windowing helpers below work with this shape:
+        {"role": "user", "content": "Hello", "model_messages": [...]}
+
+    - role / content: the readable text, used by the sessions API and for
+      counting tokens.
+    - model_messages: optional. The exact pydantic-ai messages for this side
+      of the turn (the user's request, or the tool calls and final reply),
+      in JSON form. This is what gets replayed to the model on the next turn.
+      See memory/model_messages.py.
+
+    This is NOT the format pydantic-ai's message_history expects. Use
+    ConversationManager.load(), which turns these rows into ModelMessages.
     """
 
     role: str
     content: str
+    model_messages: list[dict[str, Any]]
 
 
 # ─── Token Estimation ────────────────────────────────────────────────────────
@@ -112,13 +123,19 @@ def estimate_message_tokens(message: MessageDict) -> int:
     the API).  Adds a small fixed overhead per message for the formatting
     tokens the API wraps each turn in.
 
+    If the message has saved model_messages, those are what is sent to the
+    model (including tool calls and tool results, which can be large), so
+    their JSON size is counted instead of the short content text.
+
     Args:
         message: A dict with at least a "content" key.
 
     Returns:
         Estimated token count for this message.
     """
-    content_tokens = estimate_tokens(message.get("content", ""))
+    model_messages = message.get("model_messages")
+    text = json.dumps(model_messages) if model_messages else message.get("content", "")
+    content_tokens = estimate_tokens(text)
     role_tokens = estimate_tokens(message.get("role", ""))
     overhead = 4  # API formatting overhead per message (separator tokens etc.)
     return content_tokens + role_tokens + overhead

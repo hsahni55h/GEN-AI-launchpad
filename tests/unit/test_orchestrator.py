@@ -400,3 +400,19 @@ class TestRunToolsParallel:
         assert results[0] == "ok"
         assert isinstance(results[1], ValueError)
         assert "tool error" in str(results[1])
+
+
+# ─── to_text() ───────────────────────────────────────────────────────────────
+
+
+def test_intent_classification_to_text_describes_the_route() -> None:
+    c = IntentClassification(intent="q", delegate_to="qa", confidence=1.0, reasoning="A question.")
+    assert c.to_text() == "Route to qa: A question."
+
+
+def test_orchestrator_result_to_text_is_the_specialist_text() -> None:
+    from genai_template.agents.qa_agent import QAAnswer
+
+    routing = IntentClassification(intent="q", delegate_to="qa", confidence=1.0, reasoning="r")
+    result = OrchestratorResult(routing=routing, agent_name="qa", output=QAAnswer(answer="Paris."))
+    assert result.to_text() == "Paris."

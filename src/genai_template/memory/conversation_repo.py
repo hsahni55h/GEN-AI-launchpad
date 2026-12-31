@@ -18,12 +18,19 @@ CHANGES FROM THE ORIGINAL
 2. Added replace_messages() to support rolling summarisation — replaces the
    full message list for a conversation with a compressed version.
 3. Made the limit parameter in get_messages() explicit (was hardcoded to 50).
+4. get_messages() returns the NEWEST `limit` messages (still oldest first),
+   so a long conversation reloads its recent turns, not its first ones.
+5. replace_messages() gives each row its own increasing time, so the order
+   survives a reload.
+6. Added add_turn() so a user message and its reply (and a new conversation)
+   are saved together in one transaction, or not at all.
 """
 
 from __future__ import annotations
 
 import uuid
-from typing import TYPE_CHECKING
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import selectinload
@@ -153,26 +160,26 @@ class ConversationRepo:
         conversation_id: uuid.UUID,
         limit: int = 50,
     ) -> list[Message]:
-        """Fetch messages for a conversation, ordered chronologically.
+        """Fetch the most recent messages of a conversation, oldest first.
 
         Args:
             conversation_id: UUID of the conversation.
-            limit: Maximum messages to return.  Default 50.  Set higher
-                for full-history exports; the ConversationManager uses its
-                own default via settings.redis.max_cached_messages.
+            limit: How many of the newest messages to return.  Default 50.
+                Set higher for full-history exports.
 
         Returns:
             List of Message ORM objects, oldest first.
         """
         async with self._session_factory() as session:
+            # Take the newest rows, then put them back in time order.
             stmt = (
                 select(Message)
                 .where(Message.conversation_id == conversation_id)
-                .order_by(Message.created_at)
+                .order_by(Message.created_at.desc())
                 .limit(limit)
             )
             result = await session.execute(stmt)
-            return list(result.scalars().all())
+            return list(reversed(result.scalars().all()))
 
     async def add_message(
         self,
@@ -196,8 +203,8 @@ class ConversationRepo:
             role: "user", "assistant", "system", or "summary".
             content: The message text.
             model: LLM model name (assistant messages only).
-            tokens_in: Input token count from result.usage().request_tokens.
-            tokens_out: Output token count from result.usage().response_tokens.
+            tokens_in: Input token count from result.usage().input_tokens.
+            tokens_out: Output token count from result.usage().output_tokens.
             cost: Estimated cost in USD (populate if you have per-token pricing).
             latency_ms: End-to-end latency of the LLM call in milliseconds.
             prompt_version: Prompt template version used (for A/B testing).
@@ -225,6 +232,42 @@ class ConversationRepo:
             await session.commit()
             await session.refresh(message)
             return message
+
+    async def add_turn(
+        self,
+        conversation_id: uuid.UUID,
+        messages: list[dict[str, Any]],
+        *,
+        create_for_user_id: str | None = None,
+        title: str | None = None,
+    ) -> None:
+        """Save one chat turn (usually the user message and the reply) in one transaction.
+
+        Either every row is saved or none is, so a failure can never leave a
+        question without its answer.
+
+        Args:
+            conversation_id: The conversation the messages belong to.
+            messages: One dict per message, with the same names as the
+                Message columns, e.g.
+                {"role": "user", "content": "Hi", "model_messages": [...]}.
+            create_for_user_id: Set this when the conversation is new. The
+                conversation row is then created in the same transaction,
+                so a failed first turn leaves no empty conversation behind.
+            title: Title for the new conversation (only used with
+                create_for_user_id).
+        """
+        async with self._session_factory() as session, session.begin():
+            if create_for_user_id is not None:
+                session.add(
+                    Conversation(id=conversation_id, user_id=create_for_user_id, title=title)
+                )
+                # Write the conversation first, so the messages' foreign key
+                # always finds it.
+                await session.flush()
+            session.add_all(
+                Message(conversation_id=conversation_id, **fields) for fields in messages
+            )
 
     async def replace_messages(
         self,
@@ -258,12 +301,17 @@ class ConversationRepo:
             # Delete all existing messages for this conversation
             await session.execute(delete(Message).where(Message.conversation_id == conversation_id))
 
-            # Insert the new compressed messages
-            for msg_dict in new_messages:
+            # Insert the new compressed messages. Each gets its own, slightly
+            # later time: in one transaction the database clock would give
+            # them all the same time, and they could reload in any order.
+            base_time = datetime.now(UTC)
+            for i, msg_dict in enumerate(new_messages):
                 message = Message(
                     conversation_id=conversation_id,
                     role=msg_dict.get("role", "assistant"),
                     content=msg_dict.get("content", ""),
+                    model_messages=msg_dict.get("model_messages"),
+                    created_at=base_time + timedelta(microseconds=i),
                 )
                 session.add(message)
 

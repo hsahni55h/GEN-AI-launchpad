@@ -41,7 +41,8 @@ then three edits are made HERE in containers.py (search for "STEP" below).
 
 CREATE FILE 1 — src/genai_template/agents/billing_agent.py
     Copy qa_agent.py as a template. This file holds:
-      - the structured output model (like QAAnswer), e.g. BillingOutput
+      - the structured output model (like QAAnswer), e.g. BillingOutput, with
+        a to_text() method that returns the reply text (see agents/base.py)
       - the factory function, e.g. create_billing_agent(model, mcp_servers=None)
       - any domain-specific tools registered via agent.tool(...)
     Note: the LLM provider/model/temperature/API key are NOT set in this file —

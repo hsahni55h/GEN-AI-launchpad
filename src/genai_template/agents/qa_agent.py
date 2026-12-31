@@ -8,7 +8,8 @@ This agent:
 - Can be used as a reference when building new agents
 
 To create a new agent, copy this file and:
-1. Define your output model (like QAAnswer)
+1. Define your output model (like QAAnswer), with a to_text() method that
+   returns the text to show the user (see TextOutput in agents/base.py)
 2. Register tools specific to your domain
 3. Create a prompt in prompts/system/<your_agent>.yaml
 4. Wire it in containers.py
@@ -50,7 +51,14 @@ class Citation(BaseModel):
 
 
 class QAAnswer(BaseModel):
-    """Structured response from the QA agent."""
+    """Structured response from the QA agent.
+
+    `answer` comes first and the other fields have defaults on purpose: while
+    streaming, pydantic-ai checks the half-written output against this model
+    after every chunk. If a later field were required, the half-written
+    output would not be valid until the very end, and nothing could be
+    streamed word by word.
+    """
 
     answer: str = Field(description="The answer to the user's question")
     citations: list[Citation] = Field(
@@ -58,10 +66,15 @@ class QAAnswer(BaseModel):
         description="Sources used to construct the answer",
     )
     confidence: float = Field(
+        default=0.0,
         description="Agent's confidence in the answer (0-1)",
         ge=0.0,
         le=1.0,
     )
+
+    def to_text(self) -> str:
+        """Return the answer text (see agents/base.py TextOutput)."""
+        return self.answer
 
 
 # ─── Agent Construction ──────────────────────────────────────────────────────
@@ -99,7 +112,10 @@ def create_qa_agent(
         logger.info("QA agent created with MCP servers", mcp_server_count=len(mcp_servers))
 
     # ─── Dynamic system instructions from prompt store ───────────────────────
-    @agent.system_prompt
+    # @agent.instructions (not @agent.system_prompt) is sent on every run. A
+    # system prompt is only sent when there is no message history, so on turn
+    # 2 and later it would be missing once old messages were trimmed.
+    @agent.instructions
     async def load_system_prompt(ctx: RunContext[AgentDeps]) -> str:
         """Load system instructions from the prompt store (DB → YAML fallback)."""
         try:

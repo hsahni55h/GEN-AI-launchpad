@@ -1,12 +1,16 @@
 """Chat service — sits between the API layer and the AI agent.
 
 For every incoming chat message, this service:
-1. Finds the existing conversation, or creates a new one (auto-titled from the first message)
-2. Loads recent message history, trimmed to fit the model's context window
+1. Picks the conversation: the one the caller passed in, or a new id
+2. Loads recent message history (pydantic-ai messages), trimmed to fit the
+   model's context window
 3. Builds the AgentDeps object the agent needs to run
-4. Runs the agent
-5. Saves both the user's message and the agent's reply, including token counts and how long the call took
-6. Optionally summarises older messages so long conversations don't blow past the context window
+4. Runs the agent (or streams it, in chat_stream())
+5. Only if the agent succeeded: saves the user's message and the reply
+   together in one transaction, with token counts and how long the call took.
+   A failed call saves nothing, so no question is left without an answer.
+6. Optionally summarises older messages so long conversations don't blow past
+   the context window
 
 Keeping all of this here — instead of in the API routes, or inside the agent
 itself — means the API layer only deals with HTTP, and the agent only deals
@@ -19,14 +23,17 @@ from __future__ import annotations
 import time
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from genai_template.agents.base import AgentDeps
+from genai_template.agents.base import AgentDeps, output_text
 from genai_template.observability.logging import get_logger
 from genai_template.observability.tracing import start_span
 
 if TYPE_CHECKING:
     from pydantic_ai import Agent
+    from pydantic_ai.messages import ModelMessage
 
     from genai_template.agents.qa_agent import QAAnswer
     from genai_template.memory.manager import ConversationManager
@@ -34,6 +41,24 @@ if TYPE_CHECKING:
     from genai_template.vectorstore.base import VectorStore
 
 logger = get_logger(__name__)
+
+
+@dataclass
+class StreamDelta:
+    """A new piece of the reply text, sent while the answer is being written."""
+
+    text: str
+
+
+@dataclass
+class StreamDone:
+    """The last event of a stream: the reply is complete and has been saved."""
+
+    conversation_id: uuid.UUID
+    answer: str
+
+
+StreamEvent = StreamDelta | StreamDone
 
 
 class ChatService:
@@ -70,72 +95,43 @@ class ChatService:
             this exchange was saved under — a freshly created one if none was
             passed in — so the caller can send it back on the next turn to
             continue this same conversation.
+
+        Raises:
+            Any error from the agent. Nothing is saved in that case.
         """
         with start_span("chat_service.chat", {"user_id": user_id}):
-            # Resolve or create the conversation. Passing the first message lets
-            # create_conversation() auto-title it, e.g. "What is the refund
-            # policy?" becomes the conversation's title.
-            if conversation_id is None:
-                conversation_id = await self._conversation_manager.create_conversation(
-                    user_id=user_id,
-                    first_message=message,
-                )
-
-            # Load recent message history. ConversationManager.load() automatically
-            # trims this to a token budget, dropping the oldest messages first, so
-            # we never have to worry about overflowing the model's context window here.
-            history = await self._conversation_manager.load(conversation_id)
-
-            # Build the dependencies the agent needs to run.
-            deps = AgentDeps(
-                conversation_id=conversation_id,
-                user_id=user_id,
-                vector_store=self._vector_store,
-                prompt_store=self._prompt_store,
+            conversation_id, is_new, history, deps = await self._prepare(
+                message, user_id, conversation_id
             )
 
-            # Save the user's message before calling the agent.
-            await self._conversation_manager.append(
-                conversation_id=conversation_id,
-                role="user",
-                content=message,
-            )
-
-            # Run the agent.
+            started_at = datetime.now(UTC)
             start_time = time.perf_counter()
-            result = await self._agent.run(
-                message,
-                deps=deps,
-                message_history=history,  # type: ignore[arg-type]
-            )
+            result = await self._agent.run(message, deps=deps, message_history=history)
             latency_ms = int((time.perf_counter() - start_time) * 1000)
 
-            # Pydantic AI exposes token counts via result.usage():
-            #   .request_tokens  — tokens sent to the LLM (prompt + history)
-            #   .response_tokens — tokens generated by the LLM (the response)
-            # Some providers don't report usage at all, so we guard for None.
+            # result.usage() has the token counts of this run:
+            #   .input_tokens  — tokens sent to the LLM (prompt + history)
+            #   .output_tokens — tokens the LLM generated
+            # They are saved with the reply, which makes cost/performance
+            # queries on the messages table possible later
+            # (SUM(tokens_in + tokens_out), AVG(latency_ms), etc).
             usage = result.usage()
-            tokens_in: int | None = None
-            tokens_out: int | None = None
 
-            if usage is not None:
-                tokens_in = getattr(usage, "request_tokens", None)
-                tokens_out = getattr(usage, "response_tokens", None)
-
-            # Save the assistant's reply, along with token counts and latency —
-            # this is what makes the cost/performance queries in the messages
-            # table possible later (SUM(tokens_in + tokens_out), AVG(latency_ms), etc).
-            await self._conversation_manager.append(
-                conversation_id=conversation_id,
-                role="assistant",
-                content=result.output.answer,
-                tokens_in=tokens_in,
-                tokens_out=tokens_out,
+            # Save the question and the answer together. If the agent call
+            # above raised, we never get here and nothing is saved.
+            await self._conversation_manager.save_turn(
+                conversation_id,
+                user_message=message,
+                reply=output_text(result.output),
+                new_messages=result.new_messages(),
+                started_at=started_at,
+                create_for_user_id=user_id if is_new else None,
+                model=result.response.model_name,
+                tokens_in=usage.input_tokens,
+                tokens_out=usage.output_tokens,
                 latency_ms=latency_ms,
-                # cost=_calculate_cost(tokens_in, tokens_out, model_name)
-                # Uncomment and implement _calculate_cost() if you want USD
-                # cost tracking. Per-token prices are available from your
-                # LLM provider's pricing page.
+                # To track cost in USD, add a cost= argument here; per-token
+                # prices are on your LLM provider's pricing page.
             )
 
             # Optional: summarise older messages once a conversation gets long,
@@ -145,7 +141,7 @@ class ChatService:
             # async def summarizer(messages):
             #     r = await self._agent.run(
             #         "Summarise this conversation in 2-3 sentences.",
-            #         message_history=messages,
+            #         message_history=to_model_messages(messages),
             #     )
             #     return r.output.answer
             #
@@ -161,8 +157,8 @@ class ChatService:
                 conversation_id=str(conversation_id),
                 latency_ms=latency_ms,
                 confidence=result.output.confidence,
-                tokens_in=tokens_in,
-                tokens_out=tokens_out,
+                tokens_in=usage.input_tokens,
+                tokens_out=usage.output_tokens,
             )
 
             return conversation_id, result.output
@@ -172,58 +168,99 @@ class ChatService:
         message: str,
         user_id: str,
         conversation_id: uuid.UUID | None = None,
-    ) -> AsyncIterator[str]:
-        """Stream a chat response as it's generated, chunk by chunk.
+    ) -> AsyncIterator[StreamEvent]:
+        """Stream a chat response as it is written, piece by piece.
 
         Same steps as chat() above, but uses Pydantic AI's run_stream() so the
-        caller gets partial text as soon as it's available, instead of waiting
-        for the full answer.
+        caller gets text as soon as it is available, instead of waiting for
+        the full answer.
 
-        Token usage isn't available here — the full response hasn't finished
-        generating when each chunk is yielded, so token counts aren't persisted
-        for streamed responses (some providers include usage in the final
-        stream event; add handling here if yours does).
+        The agent returns a structured QAAnswer, not plain text, so we use
+        stream_output(): it gives the half-written QAAnswer again and again
+        as it grows. We send only the newly added end of its text each time.
+
+        Yields:
+            StreamDelta for each new piece of text, then one StreamDone once
+            the full reply has been saved.
+
+        Raises:
+            Any error from the agent. Nothing is saved in that case; the API
+            layer turns the error into an SSE "error" event.
         """
-        if conversation_id is None:
-            # Resolve or create the conversation.
-            conversation_id = await self._conversation_manager.create_conversation(
-                user_id=user_id,
-                first_message=message,
+        with start_span("chat_service.chat_stream", {"user_id": user_id}):
+            conversation_id, is_new, history, deps = await self._prepare(
+                message, user_id, conversation_id
             )
 
-        # Load recent message history.
-        history = await self._conversation_manager.load(conversation_id)
+            started_at = datetime.now(UTC)
+            start_time = time.perf_counter()
+            sent = ""
+            async with self._agent.run_stream(
+                message, deps=deps, message_history=history
+            ) as stream:
+                async for partial in stream.stream_output(debounce_by=None):
+                    text = output_text(partial)
+                    # Only send text that continues what was already sent.
+                    if len(text) > len(sent) and text.startswith(sent):
+                        yield StreamDelta(text[len(sent) :])
+                        sent = text
 
-        # Build the dependencies the agent needs to run.
+                output = await stream.get_output()
+                answer = output_text(output)
+                if len(answer) > len(sent) and answer.startswith(sent):
+                    yield StreamDelta(answer[len(sent) :])
+                latency_ms = int((time.perf_counter() - start_time) * 1000)
+                usage = stream.usage()
+
+                await self._conversation_manager.save_turn(
+                    conversation_id,
+                    user_message=message,
+                    reply=answer,
+                    new_messages=stream.new_messages(),
+                    started_at=started_at,
+                    create_for_user_id=user_id if is_new else None,
+                    model=stream.response.model_name,
+                    tokens_in=usage.input_tokens,
+                    tokens_out=usage.output_tokens,
+                    latency_ms=latency_ms,
+                )
+
+            logger.info(
+                "Chat stream completed",
+                conversation_id=str(conversation_id),
+                latency_ms=latency_ms,
+                tokens_in=usage.input_tokens,
+                tokens_out=usage.output_tokens,
+            )
+            yield StreamDone(conversation_id=conversation_id, answer=answer)
+
+    async def _prepare(
+        self,
+        message: str,
+        user_id: str,
+        conversation_id: uuid.UUID | None,
+    ) -> tuple[uuid.UUID, bool, list[ModelMessage], AgentDeps]:
+        """Get everything needed before the agent runs.
+
+        Returns (conversation_id, is_new, history, deps). For a new
+        conversation we only pick an id here; the conversation is created
+        later by save_turn(), together with the first messages, so a failed
+        first turn leaves no empty conversation behind.
+        """
+        is_new = conversation_id is None
+        if conversation_id is None:
+            conversation_id = uuid.uuid4()
+            history: list[ModelMessage] = []
+        else:
+            # load() trims the history to a token budget, dropping the oldest
+            # turns first, so it always fits in the model's context window.
+            history = await self._conversation_manager.load(conversation_id)
+
         deps = AgentDeps(
             conversation_id=conversation_id,
             user_id=user_id,
             vector_store=self._vector_store,
             prompt_store=self._prompt_store,
         )
-
-        # Save the user's message before calling the agent.
-        await self._conversation_manager.append(
-            conversation_id=conversation_id,
-            role="user",
-            content=message,
-        )
-
-        # Stream the response as it's generated.
-        full_response = ""
-        async with self._agent.run_stream(
-            message,
-            deps=deps,
-            message_history=history,  # type: ignore[arg-type]
-        ) as stream:
-            async for chunk in stream.stream_text():
-                full_response += chunk
-                yield chunk
-
-        # Save the full response now that streaming is done.
-        # No token usage to persist here — see docstring above.
-        await self._conversation_manager.append(
-            conversation_id=conversation_id,
-            role="assistant",
-            content=full_response,
-        )
+        logger.debug("Chat prepared", conversation_id=str(conversation_id), is_new=is_new)
+        return conversation_id, is_new, history, deps
