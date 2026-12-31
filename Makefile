@@ -1,4 +1,4 @@
-.PHONY: install run test lint fmt typecheck migrate compose-up compose-down clean pre-commit
+.PHONY: install run demo test lint fmt typecheck migrate compose-up compose-down clean pre-commit
 
 # ─── Development ───────────────────────────────────────────────────────────────
 
@@ -8,6 +8,22 @@ install:  ## Install all dependencies (including dev) and git hooks
 
 run:  ## Run the development server with hot reload
 	uv run uvicorn --factory genai_template.main:create_app --reload --host 0.0.0.0 --port 8000
+
+# Demo mode: the whole API on your laptop with nothing else to install or start
+# and no API keys. These values beat anything in .env, only for this command:
+#   fake AI (answers with placeholder text), in-memory document store,
+#   a SQLite file (demo.db) instead of Postgres, an in-app Redis stand-in,
+#   no tracing, and dev login (every request is the user "dev-user").
+DEMO_ENV = ENV=dev AUTH__MODE=dev \
+	LLM__PROVIDER=test \
+	VECTOR_STORE__PROVIDER=in_memory EMBEDDING__PROVIDER=fake \
+	DATABASE__URL=sqlite+aiosqlite:///./demo.db DATABASE__ECHO=false \
+	REDIS__URL=memory:// \
+	PHOENIX__ENABLED=false
+
+demo:  ## Run the API with no keys or services (fake AI, SQLite, in-memory stores)
+	$(DEMO_ENV) uv run alembic upgrade head
+	$(DEMO_ENV) uv run uvicorn --factory genai_template.main:create_app --host 127.0.0.1 --port 8000
 
 # ─── Quality ───────────────────────────────────────────────────────────────────
 

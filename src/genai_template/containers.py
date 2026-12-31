@@ -126,7 +126,26 @@ _AGENT_REGISTRY_DESCRIPTIONS: dict[str, str] = {
 
 
 def _build_redis_client(url: str) -> object:
-    """Create an async Redis client."""
+    """Create the Redis client used by the session cache (REDIS_URL).
+
+    redis://host:port/db  a real Redis server (use this in production).
+    memory://             a pretend Redis that lives inside the app, for the
+                          demo and quick local runs. Nothing to install or
+                          start, but the cache is empty again after a restart
+                          and it is not shared between app processes. It uses
+                          the fakeredis package (a dev dependency).
+    """
+    if url.startswith("memory://"):
+        try:
+            from fakeredis import FakeAsyncRedis
+        except ImportError as exc:
+            raise RuntimeError(
+                "REDIS_URL=memory:// needs the fakeredis package, which comes with the "
+                "dev dependencies (uv sync). For production, set REDIS_URL to a real "
+                "Redis server, e.g. redis://localhost:6379/0."
+            ) from exc
+        return FakeAsyncRedis(decode_responses=True)
+
     import redis.asyncio as aioredis
 
     return aioredis.from_url(url, decode_responses=True)

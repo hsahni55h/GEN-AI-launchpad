@@ -84,7 +84,7 @@ def setup_logging(settings: Settings) -> None:
     root_logger.setLevel(logging.DEBUG if is_dev else logging.INFO)
 
     # Quiet noisy libraries
-    for lib in ("uvicorn.access", "httpcore", "httpx", "asyncpg"):
+    for lib in ("uvicorn.access", "httpcore", "httpx", "asyncpg", "aiosqlite"):
         logging.getLogger(lib).setLevel(logging.WARNING)
 
 
