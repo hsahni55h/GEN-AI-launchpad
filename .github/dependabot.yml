@@ -1,0 +1,32 @@
+# Dependabot opens pull requests when something this project uses has a new
+# version. It checks once a week and puts all updates for one kind of file
+# into a single pull request, so there are at most three a week. Each one
+# runs the normal CI checks before you merge it.
+version: 2
+updates:
+  # Python packages: pyproject.toml and uv.lock.
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      python-packages:
+        patterns: ["*"]
+
+  # The actions used in .github/workflows.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  # The base images in the Dockerfile.
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      docker-images:
+        patterns: ["*"]
