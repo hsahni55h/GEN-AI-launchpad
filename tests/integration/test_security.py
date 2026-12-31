@@ -29,6 +29,7 @@ def make_settings(**overrides: Any) -> Settings:
     values: dict[str, Any] = {
         "ENV": "test",
         "phoenix": {"enabled": False},
+        "llm": {"model": "test"},
         "auth": {"mode": "api_key", "api_keys": {"alice": ALICE_KEY, "bob": BOB_KEY}},
     }
     values.update(overrides)

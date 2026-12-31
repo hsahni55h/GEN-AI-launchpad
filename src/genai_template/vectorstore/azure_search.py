@@ -135,3 +135,12 @@ class AzureAISearchStore:
             return sorted(f["value"] for f in (await found.get_facets())["source"])
         """
         raise NotImplementedError(NOT_BUILT_MESSAGE)
+
+    async def ping(self) -> None:
+        """Check the index can be reached (for /ready). Not built yet.
+
+        What to do: make the cheapest call there is, for example:
+
+            await self._client.get_document_count()
+        """
+        raise NotImplementedError(NOT_BUILT_MESSAGE)

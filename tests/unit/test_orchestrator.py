@@ -14,6 +14,7 @@ TestModel returns synthetic data that satisfies the declared output schema.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -33,6 +34,8 @@ from genai_template.agents.orchestrator import (
     create_router_agent,
 )
 from genai_template.agents.tools.parallel import run_tools_parallel
+from genai_template.exceptions import AgentRoutingError, LLMTimeoutError, ValidationFailedError
+from genai_template.llm.errors import TIMEOUT_MESSAGE
 
 # ─── Helpers / Fixtures ──────────────────────────────────────────────────────
 
@@ -239,7 +242,7 @@ class TestAgentOrchestrator:
 
     @pytest.mark.asyncio
     async def test_route_raises_on_unknown_agent_without_fallback(self) -> None:
-        """If router returns unknown key and no fallback is set, raise ValueError."""
+        """If router returns unknown key and no fallback is set, raise AgentRoutingError (502)."""
         orchestrator = self._build_orchestrator({"qa": _make_specialist_agent()})
         deps = _make_test_deps()
 
@@ -257,9 +260,22 @@ class TestAgentOrchestrator:
             patch.object(
                 orchestrator._router, "run", new=AsyncMock(return_value=FakeRouterResult())
             ),
-            pytest.raises(ValueError, match="Router returned unknown agent"),
+            pytest.raises(AgentRoutingError, match="could not be routed"),
         ):
             await orchestrator.route("Invoice query", deps)
+
+    @pytest.mark.asyncio
+    async def test_route_rejects_unknown_fallback_before_calling_the_router(self) -> None:
+        """An unknown fallback_agent is the caller's mistake: 422, and no LLM call."""
+        orchestrator = self._build_orchestrator({"qa": _make_specialist_agent()})
+        router_run = AsyncMock()
+
+        with (
+            patch.object(orchestrator._router, "run", new=router_run),
+            pytest.raises(ValidationFailedError, match="Unknown fallback_agent 'nope'"),
+        ):
+            await orchestrator.route("Hi", _make_test_deps(), fallback_agent="nope")
+        router_run.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_fan_out_returns_all_results(self) -> None:
@@ -309,20 +325,51 @@ class TestAgentOrchestrator:
 
         assert "good" in result.results
         assert "bad" in result.errors
-        assert "Agent unavailable" in result.errors["bad"]
+        # The internal error text is logged, not passed on to the caller.
+        assert result.errors["bad"] == "The agent failed."
+
+    @pytest.mark.asyncio
+    async def test_fan_out_reports_a_cancelled_agent_as_an_error(self) -> None:
+        """A cancelled agent (a BaseException, not an Exception) is an error, not a result."""
+        good_agent = _make_specialist_agent()
+        cancelled_agent = _make_specialist_agent()
+        cancelled_agent.run = AsyncMock(side_effect=asyncio.CancelledError())  # type: ignore[method-assign]
+        orchestrator = self._build_orchestrator({"good": good_agent, "cancelled": cancelled_agent})
+
+        result = await orchestrator.fan_out(
+            message="Hello", deps=_make_test_deps(), agent_names=["good", "cancelled"]
+        )
+
+        assert "good" in result.results
+        assert "cancelled" not in result.results
+        assert result.errors["cancelled"] == "The agent failed."
+
+    @pytest.mark.asyncio
+    async def test_fan_out_gives_a_safe_message_for_a_provider_error(self) -> None:
+        """A provider failure is described with the same safe message the API uses."""
+        bad_agent = _make_specialist_agent()
+        bad_agent.run = AsyncMock(side_effect=LLMTimeoutError(TIMEOUT_MESSAGE))  # type: ignore[method-assign]
+        orchestrator = self._build_orchestrator({"bad": bad_agent})
+
+        result = await orchestrator.fan_out(
+            message="Hi", deps=_make_test_deps(), agent_names=["bad"]
+        )
+
+        assert result.errors["bad"] == TIMEOUT_MESSAGE
 
     @pytest.mark.asyncio
     async def test_fan_out_unknown_agent_raises_immediately(self) -> None:
-        """fan_out() should raise ValueError if a requested agent isn't in the registry."""
+        """fan_out() should raise ValidationFailedError (422) if a requested agent isn't known."""
         orchestrator = self._build_orchestrator({"qa": _make_specialist_agent()})
         deps = _make_test_deps()
 
-        with pytest.raises(ValueError, match="Unknown agents requested"):
+        with pytest.raises(ValidationFailedError, match="Unknown agents requested") as caught:
             await orchestrator.fan_out(
                 message="Hello",
                 deps=deps,
                 agent_names=["qa", "nonexistent"],
             )
+        assert caught.value.details == {"unknown": ["nonexistent"], "available": ["qa"]}
 
 
 # ─── Run Tools Parallel Tests ────────────────────────────────────────────────

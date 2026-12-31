@@ -5,6 +5,10 @@ came from). delete_by_source() and list_sources() ask the store itself by that
 field, so they work after a restart and from any app instance; nothing has to
 remember which ids belong to which document.
 
+Failures: wrap calls to a store in `with vector_store_errors():` (below). Any
+error then becomes a VectorStoreError, which the API answers with 502 and a
+general message, while the real cause goes to the log.
+
 To swap vector stores, implement this protocol and register in the DI container.
 See vectorstore/in_memory.py for a working implementation, and
 vectorstore/azure_search.py for a skeleton with steps for building a cloud store.
@@ -12,9 +16,14 @@ vectorstore/azure_search.py for a skeleton with steps for building a cloud store
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Protocol
+
+from genai_template.exceptions import AppError, VectorStoreError
+
+VECTOR_STORE_ERROR_MESSAGE = "The document store is not available right now."
 
 
 @dataclass
@@ -86,3 +95,31 @@ class VectorStore(Protocol):
     async def list_sources(self) -> list[str]:
         """Return every distinct "source" in the store, sorted."""
         ...
+
+    async def ping(self) -> None:
+        """Check the store can be reached; raise if it can't.
+
+        Used by the /ready endpoint. Keep it cheap: a real store should make
+        its lightest possible call (e.g. get the index's stats).
+        """
+        ...
+
+
+@contextmanager
+def vector_store_errors() -> Iterator[None]:
+    """Turn any vector store failure into a VectorStoreError (502).
+
+    Usage:
+        with vector_store_errors():
+            results = await store.search(query)
+
+    App errors pass through unchanged; anything else is raised as a
+    VectorStoreError with a general message, keeping the real error as its
+    cause (logged by the API, not sent to the client).
+    """
+    try:
+        yield
+    except AppError:
+        raise
+    except Exception as exc:
+        raise VectorStoreError(VECTOR_STORE_ERROR_MESSAGE) from exc

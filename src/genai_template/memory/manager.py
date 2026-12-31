@@ -248,23 +248,38 @@ class ConversationManager:
         """Get the newest live messages of a conversation: Redis first, then the database.
 
         At most history_limit messages, never archived ones (the summary row
-        stands in for those).
+        stands in for those). If Redis is down, this logs a warning and uses
+        the database, so chat keeps working without the cache.
         """
         # ── Try Redis first (fast path) ──────────────────────────────────────
-        cached = await self._cache.get_messages(conversation_id)
-        if cached is not None:
-            logger.debug("Cache hit", conversation_id=str(conversation_id))
-            await self._cache.refresh_ttl(conversation_id)
-            return cached
+        try:
+            cached = await self._cache.get_messages(conversation_id)
+            if cached is not None:
+                logger.debug("Cache hit", conversation_id=str(conversation_id))
+                await self._cache.refresh_ttl(conversation_id)
+                return cached
+        except Exception as exc:
+            logger.warning(
+                "Redis cache read failed — loading from Postgres",
+                conversation_id=str(conversation_id),
+                error=str(exc),
+            )
 
-        # ── Cache miss — load from Postgres ──────────────────────────────────
+        # ── Cache miss (or Redis down) — load from Postgres ──────────────────
         logger.debug("Cache miss, loading from DB", conversation_id=str(conversation_id))
         db_messages = await self._repo.get_messages(conversation_id, limit=self._history_limit)
         messages = [_to_message_dict(msg) for msg in db_messages]
 
-        # Repopulate Redis so the next turn is fast
+        # Repopulate Redis so the next turn is fast (best-effort).
         if messages:
-            await self._cache.set_messages(conversation_id, messages)
+            try:
+                await self._cache.set_messages(conversation_id, messages)
+            except Exception as exc:
+                logger.warning(
+                    "Redis cache write failed — data is safe in Postgres",
+                    conversation_id=str(conversation_id),
+                    error=str(exc),
+                )
 
         return messages
 

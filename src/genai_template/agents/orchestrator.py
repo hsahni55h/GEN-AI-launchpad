@@ -42,6 +42,8 @@ from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 
 from genai_template.agents.base import output_text
+from genai_template.exceptions import AgentRoutingError, ValidationFailedError
+from genai_template.llm.errors import to_app_error
 from genai_template.observability.logging import get_logger
 
 if TYPE_CHECKING:
@@ -282,9 +284,17 @@ class AgentOrchestrator:
             OrchestratorResult with the routing decision and the agent's output.
 
         Raises:
-            ValueError: If the router selects an unknown agent and no fallback
-                is configured.
+            ValidationFailedError: If fallback_agent is not a known agent (422).
+            AgentRoutingError: If the router picks an unknown agent and there
+                is no fallback (502).
         """
+        # Check the caller's input before paying for an LLM call.
+        if fallback_agent and fallback_agent not in self._agents:
+            raise ValidationFailedError(
+                f"Unknown fallback_agent '{fallback_agent}'.",
+                details={"unknown": [fallback_agent], "available": list(self._agents)},
+            )
+
         # Step 1 — Classify intent (router has no deps, pass None)
         logger.info("Routing message", preview=message[:80])
         routing_result = await self._router.run(message, message_history=router_history or [])
@@ -301,7 +311,7 @@ class AgentOrchestrator:
         # Step 2 — Resolve target agent
         agent_name = classification.delegate_to
         if agent_name not in self._agents:
-            if fallback_agent and fallback_agent in self._agents:
+            if fallback_agent:
                 logger.warning(
                     "Unknown agent key — using fallback",
                     requested=agent_name,
@@ -309,10 +319,16 @@ class AgentOrchestrator:
                 )
                 agent_name = fallback_agent
             else:
-                raise ValueError(
-                    f"Router returned unknown agent '{agent_name}'. "
-                    f"Available: {list(self._agents.keys())}. "
-                    f"Set fallback_agent to handle this gracefully."
+                # The router (an LLM) gave a bad answer: an upstream problem,
+                # not the caller's fault. The full detail goes to the log only.
+                logger.error(
+                    "Router returned an unknown agent",
+                    requested=agent_name,
+                    available=list(self._agents),
+                    hint="Set fallback_agent to handle this gracefully.",
+                )
+                raise AgentRoutingError(
+                    "The request could not be routed to an agent. Please try again."
                 )
 
         # Step 3 — Run specialist agent
@@ -356,7 +372,7 @@ class AgentOrchestrator:
                   If agents need different deps, build separate AgentDeps
                   objects and call route() independently instead.
             agent_names: List of agent keys to invoke.  All must exist in the
-                registry unless return_exceptions=True.
+                registry.
             message_history: Shared conversation history (all agents get the
                 same history). Use text-only history here (see route()),
                 because each agent has its own tools.
@@ -365,7 +381,11 @@ class AgentOrchestrator:
                 to propagate the first exception immediately.
 
         Returns:
-            FanOutResult with results dict (successes) and errors dict (failures).
+            FanOutResult with results dict (successes) and errors dict
+            (failures, as short safe messages; the full error is logged).
+
+        Raises:
+            ValidationFailedError: If any name in agent_names is unknown (422).
 
         Example — run safety + summarisation in parallel:
             result = await orchestrator.fan_out(
@@ -377,12 +397,13 @@ class AgentOrchestrator:
                 raise HTTPException(500, "Safety check failed")
             summary = result.results["summariser"]
         """
-        # Validate all requested agents exist up front
+        # Validate all requested agents exist up front (a 422 for the caller)
         unknown = [name for name in agent_names if name not in self._agents]
         if unknown:
-            raise ValueError(
-                f"Unknown agents requested for fan-out: {unknown}. "
-                f"Available: {list(self._agents.keys())}"
+            raise ValidationFailedError(
+                f"Unknown agents requested: {', '.join(unknown)}. "
+                f"Available: {', '.join(self._agents)}.",
+                details={"unknown": unknown, "available": list(self._agents)},
             )
 
         logger.info("Fan-out dispatch", agents=agent_names, preview=message[:80])
@@ -408,8 +429,10 @@ class AgentOrchestrator:
 
         for name, raw in zip(agent_names, raw_results, strict=True):
             if isinstance(raw, BaseException):
-                errors[name] = str(raw)
-                logger.error("Fan-out agent failed", agent=name, error=str(raw))
+                # Give the caller a safe, short message; the real error is logged.
+                app_error = to_app_error(raw) if isinstance(raw, Exception) else None
+                errors[name] = str(app_error) if app_error else "The agent failed."
+                logger.error("Fan-out agent failed", agent=name, error=repr(raw))
             else:
                 # raw is a (name, output) tuple from _run_one
                 _, output = raw

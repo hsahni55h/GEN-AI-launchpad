@@ -33,6 +33,8 @@ from genai_template.agents.orchestrator import IntentClassification
 from genai_template.agents.qa_agent import QAAnswer
 from genai_template.api.deps import CurrentUser, RequestId
 from genai_template.containers import ApplicationContainer
+from genai_template.exceptions import AppError
+from genai_template.llm.errors import to_app_error
 from genai_template.observability.logging import get_logger
 from genai_template.services.chat_service import ChatService, StreamDelta
 from genai_template.services.orchestrate_service import OrchestrateService
@@ -96,7 +98,8 @@ class OrchestrateRequest(BaseModel):
         description=(
             "Agent name to use if the router selects an unknown intent. "
             "Recommended: set to 'qa' (your most general-purpose agent). "
-            "If None and routing fails, a 500 error is returned."
+            "If None and routing fails, a 502 error is returned. "
+            "An unknown name here is rejected with 422."
         ),
     )
 
@@ -202,7 +205,8 @@ async def chat_stream(
       - "done": data is {"conversation_id": ..., "answer": ...} as JSON,
         sent after the reply has been saved.
       - "error": sent instead of "done" if the agent fails. data is
-        {"detail": ...} as JSON. Nothing is saved for that turn.
+        {"error_code": ..., "detail": ...} as JSON, e.g. LLM_TIMEOUT with a
+        short safe message. Nothing is saved for that turn.
 
     An unknown conversation_id, or one that belongs to another user, gets a
     plain 404 before the stream starts.
@@ -224,14 +228,16 @@ async def chat_stream(
                 else:
                     done = {"conversation_id": str(event.conversation_id), "answer": event.answer}
                     yield {"event": "done", "data": json.dumps(done)}
-        except Exception:
-            # Log the real error; don't send its text to the client, it may
-            # contain internal details.
+        except Exception as exc:
+            # Log the real error. Only our own short app error messages are
+            # sent to the client; any other text may contain internal details.
             logger.exception("Chat stream failed", request_id=request_id)
-            yield {
-                "event": "error",
-                "data": json.dumps({"detail": "The answer could not be generated."}),
+            app_error = exc if isinstance(exc, AppError) else to_app_error(exc)
+            error = {
+                "error_code": app_error.error_code if app_error else "INTERNAL_ERROR",
+                "detail": str(app_error) if app_error else "The answer could not be generated.",
             }
+            yield {"event": "error", "data": json.dumps(error)}
 
     return EventSourceResponse(event_generator())
 

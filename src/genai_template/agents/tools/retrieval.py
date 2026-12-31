@@ -18,6 +18,7 @@ from pydantic_ai import RunContext
 
 from genai_template.agents.base import AgentDeps
 from genai_template.observability.logging import get_logger
+from genai_template.vectorstore.base import vector_store_errors
 
 logger = get_logger(__name__)
 
@@ -44,7 +45,9 @@ async def search_knowledge_base(
         conversation_id=str(ctx.deps.conversation_id),
     )
 
-    results = await ctx.deps.vector_store.search(query=query, top_k=top_k)
+    # A store failure becomes a VectorStoreError, so the API answers 502.
+    with vector_store_errors():
+        results = await ctx.deps.vector_store.search(query=query, top_k=top_k)
 
     if not results:
         return "No relevant documents found in the knowledge base."

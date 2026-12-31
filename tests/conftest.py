@@ -86,6 +86,9 @@ class FakeVectorStore:
         """Return the distinct sources stored."""
         return sorted({str(d["source"]) for d in self._documents.values() if "source" in d})
 
+    async def ping(self) -> None:
+        """Always reachable."""
+
 
 # ─── Fixtures ────────────────────────────────────────────────────────────────
 

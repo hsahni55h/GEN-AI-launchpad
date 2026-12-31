@@ -33,7 +33,7 @@ def test_app_with_tracing_off_starts_no_exporter(caplog: pytest.LogCaptureFixtur
     """With tracing off, no exporter is created and spans go nowhere, quietly."""
     caplog.set_level(logging.DEBUG)
 
-    app = create_app(Settings(ENV="dev", AUTH__MODE="dev"))
+    app = create_app(Settings(ENV="dev", AUTH__MODE="dev", llm={"model": "test"}))
     with start_span("test-span", {"key": "value"}) as span:
         assert not span.is_recording()
 

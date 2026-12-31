@@ -4,7 +4,8 @@ Creates and configures the application:
 1. Loads settings
 2. Sets up observability (logging + tracing) BEFORE creating clients
    and checks the auth setup is safe (refuses to start if it isn't)
-3. Instantiates the DI container
+3. Instantiates the DI container and builds the LLM model, so a missing
+   API key stops the app at startup
 4. Registers middleware, exception handlers, and routers
 5. Uses async lifespan for resource init/teardown
 
@@ -63,6 +64,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     Raises:
         RuntimeError: If the auth setup is unsafe (dev mode outside dev/test).
+        ModelConfigError: If LLM__MODEL can't be set up, e.g. its API key is
+            missing (see llm/factory.py).
     """
     settings = settings or get_settings()
 
@@ -97,6 +100,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.container = container
     # Read by request dependencies such as get_current_user() in api/deps.py.
     app.state.settings = settings
+
+    # ─── LLM check (fail fast) ───────────────────────────────────────────────
+    # Build the model now rather than on the first chat, so a missing API key
+    # or endpoint stops the app at startup with a message naming the setting
+    # to fix (ModelConfigError), instead of every chat failing later.
+    container.llm_model()
 
     # ─── Middleware ──────────────────────────────────────────────────────────
     app.add_middleware(
