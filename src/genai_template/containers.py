@@ -102,7 +102,8 @@ from genai_template.rag.embedder import build_embedder
 from genai_template.services.chat_service import ChatService
 from genai_template.services.ingestion_service import IngestionService
 from genai_template.services.orchestrate_service import OrchestrateService
-from genai_template.settings import get_settings
+from genai_template.settings import VectorStoreSettings, get_settings
+from genai_template.vectorstore.base import VectorStore
 
 # ───────────────────────────────────────────────────────────────────────────────
 # STEP 1 — Agent registry: intent name → short capability description.
@@ -152,7 +153,7 @@ def _build_redis_client(url: str) -> object:
     return aioredis.from_url(url, decode_responses=True)
 
 
-def _build_vector_store(settings: object) -> object:
+def _build_vector_store(settings: VectorStoreSettings) -> VectorStore:
     """Build the document store picked by VECTOR_STORE__PROVIDER.
 
       in_memory    — the default. Works with no setup; keyword search; data is
@@ -168,9 +169,7 @@ def _build_vector_store(settings: object) -> object:
     3. Add a branch for it here
     4. Set VECTOR_STORE__PROVIDER to that name
     """
-    from genai_template.settings import VectorStoreSettings
-
-    s: VectorStoreSettings = settings  # type: ignore[assignment]
+    s = settings
 
     if s.provider == "in_memory":
         from genai_template.vectorstore.in_memory import InMemoryVectorStore
