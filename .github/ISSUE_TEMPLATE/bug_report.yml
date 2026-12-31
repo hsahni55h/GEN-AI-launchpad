@@ -1,0 +1,75 @@
+name: Bug report
+description: Something does not work the way the docs say it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please do not paste API keys or passwords.
+        For a security problem, use "Report a vulnerability" instead (see SECURITY.md).
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you see? Paste any error message.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to repeat it
+      description: The commands or requests that cause it, one per line.
+      placeholder: |
+        1. make demo
+        2. curl -X POST http://127.0.0.1:8000/api/v1/chat ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: input
+    id: python-version
+    attributes:
+      label: Python version
+      description: The output of `uv run python --version`.
+      placeholder: Python 3.12.8
+    validations:
+      required: true
+  - type: dropdown
+    id: llm-provider
+    attributes:
+      label: LLM provider
+      description: The provider in your LLM__MODEL setting.
+      options:
+        - Fake AI (make demo, LLM__MODEL=test)
+        - OpenAI
+        - Azure OpenAI
+        - Anthropic (Claude)
+        - Google (Gemini)
+        - AWS Bedrock
+        - Groq
+        - Ollama or another OpenAI-compatible server
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS
+        - Linux
+        - Windows
+        - Docker or Codespaces
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs (optional)
+      description: Any server output around the error. Remove keys and personal data first.
+      render: text
