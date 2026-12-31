@@ -1,7 +1,7 @@
 # GEN-AI Launchpad
 
-**Build production-ready GenAI backends in days, not weeks: agents, RAG, chat
-memory and MCP, with any LLM.**
+**Production-ready building blocks to build GenAI applications right away:
+agents, RAG, chat memory and MCP, with any LLM.**
 
 [![Open in GitHub Codespaces](https://img.shields.io/badge/Open_in-Codespaces-2ea44f?logo=github)](https://codespaces.new/hsahni55h/GEN-AI-launchpad) [![CI](https://github.com/hsahni55h/GEN-AI-launchpad/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hsahni55h/GEN-AI-launchpad/actions/workflows/ci.yml) [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/) [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE) [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv) [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 
@@ -14,10 +14,11 @@ connecting a model, storing chat history, adding document search, wiring up
 tools, handling errors. Only at the end do you get to the part that matters —
 your actual idea.
 
-GEN-AI Launchpad is that setup, done once and done properly. Whether you're
-building a chatbot, a RAG app, an agent, or a multi-agent system, you start
-from working, tested building blocks and go straight to building your
-application.
+GEN-AI Launchpad is that setup, done once and done properly: production-ready
+building blocks for the model, chat history, document search, tools and error
+handling. Whether you're building a chatbot, a RAG app, an agent, or a
+multi-agent system, you plug in your own LLM provider and database and go
+straight to building a production-ready application.
 
 Every folder has a short README and every file starts with a plain
 explanation, so you can read and change any part with confidence. It is a
@@ -25,6 +26,9 @@ backend: your web app, mobile app or any HTTP client talks to it over HTTP,
 and AI apps such as Claude Desktop can use it over MCP.
 
 ## Key features
+
+Everything below ships today, is covered by tests, and works with the LLM
+provider and database you plug in.
 
 - **Any LLM provider.** OpenAI, Azure OpenAI, Anthropic, Google, AWS Bedrock,
   Groq, or a free local model through Ollama, picked with one setting.
@@ -60,6 +64,9 @@ and AI apps such as Claude Desktop can use it over MCP.
 | Your own specialised agent with its own tools | [Demo 5: build your own agent](examples/5_build_your_own_agent/README.md) |
 
 ## From idea to production
+
+Four steps from a first try to a production-ready app. You bring the LLM
+provider and the database; the rest is already in place.
 
 1. **Try it.** Run `make demo`, or open it in Codespaces with one click. No
    keys needed. See [Quick start](#quick-start-no-api-keys-needed).
