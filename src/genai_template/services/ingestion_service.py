@@ -29,10 +29,18 @@ Deleting a document removes every chunk stored under its source name:
     await ingestion_service.delete_document("refund_policy.txt")
 To update a document, just re-ingest it with the same source — that replaces
 the old chunks.
+
+How re-ingesting avoids duplicates: each chunk's id is made from its source
+and its position (chunk_id("policy.txt", 0) is always the same id). So
+ingesting the same source again overwrites the same ids instead of adding new
+ones. If the new version has fewer chunks, the leftover old ones are deleted.
+Delete and list ask the vector store by the "source" metadata field, so they
+work after a restart and from any app instance.
 """
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
@@ -45,6 +53,16 @@ if TYPE_CHECKING:
     from genai_template.vectorstore.base import VectorStore
 
 logger = get_logger(__name__)
+
+
+def chunk_id(source: str, index: int) -> str:
+    """Return the fixed id of chunk number `index` of `source`.
+
+    The same source and index always give the same id (a UUID5, i.e. a hash
+    of the text "source + index"), which is what makes re-ingesting a
+    document replace its chunks rather than add a second copy.
+    """
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"{source}\n{index}"))
 
 
 # Result model
@@ -84,10 +102,6 @@ class IngestionService:
         """
         self._vector_store = vector_store
         self._embedder = embedder
-
-        # Source -> list[chunk_id] mapping, kept in memory for delete_document().
-        # In a production system, persist this to the database instead.
-        self._source_index: dict[str, list[str]] = {}
 
     # Ingest raw text
     async def ingest_text(
@@ -154,15 +168,15 @@ class IngestionService:
             documents = []
             for chunk, embedding in zip(chunks, embeddings, strict=True):
                 doc = chunk.to_document(source=source, extra_metadata=extra_meta)
+                doc["id"] = chunk_id(source, chunk.index)  # same id on every re-ingest
                 doc["embedding"] = embedding  # attach the vector
                 documents.append(doc)
 
-            # Step 4 — Upsert into vector store
+            # Step 4 — Upsert into vector store (overwrites an earlier version)
             ids = await self._vector_store.upsert(documents)
 
-            # Track IDs by source so we can delete later
-            # If source already existed, replace the old IDs
-            self._source_index[source] = ids
+            # Step 5 — If an earlier version had more chunks, drop the extra ones
+            await self._vector_store.delete_by_source(source, keep_ids=set(ids))
 
             logger.info(
                 "Ingestion complete",
@@ -177,9 +191,9 @@ class IngestionService:
     async def delete_document(self, source: str) -> int:
         """Delete all chunks belonging to a document source.
 
-        Removes chunks tracked in the in-memory source index.  This is
-        sufficient for development — in production, you'd query the vector
-        store directly by source metadata or store IDs in the database.
+        Asks the vector store for every chunk whose "source" metadata matches,
+        so it works even if the document was ingested by another app
+        instance or before a restart.
 
         Args:
             source: The source identifier used when the document was ingested.
@@ -187,20 +201,17 @@ class IngestionService:
         Returns:
             Number of chunks deleted.  Returns 0 if source not found.
         """
-        ids = self._source_index.pop(source, [])
+        removed = await self._vector_store.delete_by_source(source)
+        if removed == 0:
+            logger.warning("delete_document: source not found", source=source)
+        else:
+            logger.info("Document deleted", source=source, chunks_removed=removed)
+        return removed
 
-        if not ids:
-            logger.warning("delete_document: source not found in index", source=source)
-            return 0
+    async def list_sources(self) -> list[str]:
+        """Return the sources of all documents in the knowledge base, sorted.
 
-        await self._vector_store.delete(ids)
-        logger.info("Document deleted", source=source, chunks_removed=len(ids))
-        return len(ids)
-
-    def list_sources(self) -> list[str]:
-        """Return the sources that have been ingested in this session.
-
-        Note: this list is in-memory only and resets when the process restarts.
-        For persistent tracking, store source → IDs in the database.
+        Read from the vector store itself, so it is as lasting as the store
+        (the in_memory store forgets everything on restart).
         """
-        return list(self._source_index.keys())
+        return await self._vector_store.list_sources()

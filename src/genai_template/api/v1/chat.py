@@ -53,7 +53,13 @@ class ChatRequest(BaseModel):
         default=None, description="Existing conversation ID, or None to start a new one"
     )
     message: str = Field(min_length=1, max_length=10000, description="User message")
-    metadata: dict[str, object] | None = Field(default=None, description="Optional metadata")
+    metadata: dict[str, object] | None = Field(
+        default=None,
+        description=(
+            "Optional extra data, saved on the conversation. Later turns add new "
+            "keys and overwrite repeated ones; keys are never removed."
+        ),
+    )
 
 
 class ChatResponse(BaseModel):
@@ -78,7 +84,13 @@ class OrchestrateRequest(BaseModel):
         default=None, description="Existing conversation ID, or None to start a new one"
     )
     message: str = Field(min_length=1, max_length=10000, description="User message")
-    metadata: dict[str, object] | None = Field(default=None, description="Optional metadata")
+    metadata: dict[str, object] | None = Field(
+        default=None,
+        description=(
+            "Optional extra data, saved on the conversation. Later turns add new "
+            "keys and overwrite repeated ones; keys are never removed."
+        ),
+    )
     fallback_agent: str | None = Field(
         default=None,
         description=(
@@ -171,6 +183,7 @@ async def chat(
         message=body.message,
         user_id=user.id,
         conversation_id=body.conversation_id,
+        metadata=body.metadata,
     )
     return ChatResponse(conversation_id=conversation_id, answer=answer)
 
@@ -204,6 +217,7 @@ async def chat_stream(
                 message=body.message,
                 user_id=user.id,
                 conversation_id=body.conversation_id,
+                metadata=body.metadata,
             ):
                 if isinstance(event, StreamDelta):
                     yield {"data": event.text}
@@ -259,6 +273,7 @@ async def chat_orchestrate(
         user_id=user.id,
         conversation_id=body.conversation_id,
         fallback_agent=body.fallback_agent,
+        metadata=body.metadata,
     )
     return OrchestrateResponse(
         conversation_id=conversation_id,

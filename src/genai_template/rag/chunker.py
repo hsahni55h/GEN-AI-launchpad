@@ -101,6 +101,8 @@ class Chunk:
                     Stored as metadata so you can filter by source later.
             extra_metadata: Any additional key-value pairs to store alongside
                     the chunk (e.g. document title, author, section heading).
+                    They cannot replace the built-in fields (source,
+                    chunk_index, char_start, char_end, token_estimate).
 
         Returns:
             A dict with "content" and metadata fields that VectorStore.upsert()
@@ -110,15 +112,16 @@ class Chunk:
             doc = chunk.to_document("policy.pdf", {"doc_type": "policy"})
             await vector_store.upsert([doc])
         """
+        # Extra metadata goes first, so it can never overwrite the fields
+        # below: "source" is what delete and re-ingest rely on.
         metadata: dict = {  # type: ignore[type-arg]
+            **(extra_metadata or {}),
             "source": source,
             "chunk_index": self.index,
             "char_start": self.char_start,
             "char_end": self.char_end,
             "token_estimate": self.token_estimate,
         }
-        if extra_metadata:
-            metadata.update(extra_metadata)
 
         return {"content": self.text, **metadata}
 

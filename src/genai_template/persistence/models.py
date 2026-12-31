@@ -15,7 +15,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text, func
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, false, func
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -36,6 +36,9 @@ class Conversation(Base):
     # user's conversations", so an index keeps that query fast as the table grows.
     user_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     title: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Extra key-value data about the conversation, e.g. {"channel": "web"}.
+    # Filled from the "metadata" field of the chat request; later requests add
+    # to it (see ConversationRepo.add_turn).
     # Named metadata_ (with underscore) in Python only — SQLAlchemy's own Base
     # class already reserves the plain name "metadata" for its internal use.
     # The actual database column is still just called "metadata".
@@ -90,6 +93,13 @@ class Message(Base):
     # Which system prompt version produced this reply — useful for answering
     # "did answers get better or worse after we changed the prompt?" later.
     prompt_version: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # True once the message has been folded into a rolling summary. Archived
+    # messages are never deleted (the history stays complete), but they are no
+    # longer sent to the model: the summary row stands in for them. See
+    # summarize_if_needed() in memory/manager.py.
+    archived: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
     # Set by Python with microseconds (server_default is the fallback for
     # plain SQL inserts). The database clock can give two messages saved
     # close together the same time (SQLite only counts whole seconds), and

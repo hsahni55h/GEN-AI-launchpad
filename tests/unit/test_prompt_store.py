@@ -14,6 +14,7 @@ from genai_template.prompts.composite import CompositePromptStore
 from genai_template.prompts.db_store import DbPromptStore
 from genai_template.prompts.models import PromptTemplate
 from genai_template.prompts.rendering import render_prompt
+from genai_template.prompts.store import version_sort_key
 from genai_template.prompts.yaml_store import YamlPromptStore
 
 
@@ -75,6 +76,30 @@ async def test_yaml_store_list_versions(prompt_dir: Path) -> None:
 
     versions = await store.list_versions("system/test_agent")
     assert "v1" in versions
+
+
+@pytest.mark.parametrize(
+    ("versions", "expected"),
+    [
+        (["v10", "v9", "v2", "v1"], ["v1", "v2", "v9", "v10"]),
+        (["v1.10", "v1.9", "v1.2"], ["v1.2", "v1.9", "v1.10"]),
+        (["v2-beta", "v2", "v10"], ["v2", "v2-beta", "v10"]),
+        (["beta", "alpha", "v1"], ["alpha", "beta", "v1"]),
+    ],
+)
+def test_versions_sort_naturally(versions: list[str], expected: list[str]) -> None:
+    assert sorted(versions, key=version_sort_key) == expected
+
+
+@pytest.mark.asyncio
+async def test_yaml_store_picks_v10_over_v9(tmp_path: Path) -> None:
+    for version in ("v9", "v10"):
+        prompt = {"name": "p", "version": version, "template": f"I am {version}"}
+        (tmp_path / f"p_{version}.yaml").write_text(yaml.dump(prompt))
+    store = YamlPromptStore(prompts_dir=tmp_path, hot_reload=False)
+
+    assert (await store.get("p")).version == "v10"
+    assert await store.list_versions("p") == ["v9", "v10"]
 
 
 # ─── Sandboxed rendering (#34) ───────────────────────────────────────────────

@@ -46,6 +46,7 @@ from __future__ import annotations
 import math
 import re
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 
@@ -209,6 +210,32 @@ class InMemoryVectorStore:
                 del self._documents[doc_id]
                 removed += 1
         logger.debug("Deleted documents", requested=len(ids), removed=removed)
+
+    async def delete_by_source(self, source: str, *, keep_ids: Collection[str] = ()) -> int:
+        """Delete every document whose metadata "source" equals `source`.
+
+        Args:
+            source: The source name to delete.
+            keep_ids: Document ids to leave in place.
+
+        Returns:
+            How many documents were deleted.
+        """
+        doomed = [
+            doc_id
+            for doc_id, doc in self._documents.items()
+            if doc.metadata.get("source") == source and doc_id not in keep_ids
+        ]
+        for doc_id in doomed:
+            del self._documents[doc_id]
+        logger.debug("Deleted documents by source", source=source, removed=len(doomed))
+        return len(doomed)
+
+    async def list_sources(self) -> list[str]:
+        """Return every distinct "source" stored, sorted."""
+        return sorted(
+            {str(d.metadata["source"]) for d in self._documents.values() if "source" in d.metadata}
+        )
 
     # ─── Extra Helpers (Not in Protocol) ─────────────────────────────────────
     def count(self) -> int:

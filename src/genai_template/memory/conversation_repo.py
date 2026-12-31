@@ -15,26 +15,32 @@ CHANGES FROM THE ORIGINAL
 ───────────────────────────────────────────────────────────────────────────────
 1. Added get_conversations_for_user() so conversation lists can be displayed
    in a UI without loading all the messages.
-2. Added replace_messages() to support rolling summarisation — replaces the
-   full message list for a conversation with a compressed version.
+2. Added archive_messages() to support rolling summarisation (see 7).
 3. Made the limit parameter in get_messages() explicit (was hardcoded to 50).
 4. get_messages() returns the NEWEST `limit` messages (still oldest first),
    so a long conversation reloads its recent turns, not its first ones.
-5. replace_messages() gives each row its own increasing time, so the order
+5. Every message gets its own increasing time from Python, so the order
    survives a reload.
 6. Added add_turn() so a user message and its reply (and a new conversation)
    are saved together in one transaction, or not at all.
+7. Nothing is ever deleted by summarisation. archive_messages() marks the old
+   messages archived=True and adds the summary row; get_messages() leaves
+   archived rows out unless you ask for them (include_archived=True).
+8. Saving a message also moves the conversation's updated_at forward, so
+   "most recent conversation first" lists really show the latest chat first.
+9. add_turn() saves the chat request's metadata on the conversation.
 """
 
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import selectinload
 
+from genai_template.exceptions import ConversationNotFoundError
 from genai_template.memory.token_utils import MessageDict
 from genai_template.observability.logging import get_logger
 from genai_template.persistence.models import Conversation, Message
@@ -159,27 +165,52 @@ class ConversationRepo:
         self,
         conversation_id: uuid.UUID,
         limit: int = 50,
+        *,
+        include_archived: bool = False,
     ) -> list[Message]:
         """Fetch the most recent messages of a conversation, oldest first.
 
         Args:
             conversation_id: UUID of the conversation.
-            limit: How many of the newest messages to return.  Default 50.
-                Set higher for full-history exports.
+            limit: How many of the newest messages to return.  Default 50
+                (the app passes MEMORY__HISTORY_LIMIT).
+            include_archived: False (default) gives what the model should see:
+                the live messages, including any summary row. True also gives
+                the messages that were folded into a summary (archived), for
+                showing the full history to a person.
 
         Returns:
             List of Message ORM objects, oldest first.
         """
         async with self._session_factory() as session:
             # Take the newest rows, then put them back in time order.
-            stmt = (
-                select(Message)
-                .where(Message.conversation_id == conversation_id)
-                .order_by(Message.created_at.desc())
-                .limit(limit)
-            )
+            stmt = select(Message).where(Message.conversation_id == conversation_id)
+            if not include_archived:
+                stmt = stmt.where(Message.archived.is_(False))
+            stmt = stmt.order_by(Message.created_at.desc()).limit(limit)
             result = await session.execute(stmt)
             return list(reversed(result.scalars().all()))
+
+    async def count_messages(self, conversation_id: uuid.UUID) -> int:
+        """Count the live (not archived) messages of a conversation.
+
+        This is a COUNT query, so it gives the true length even when the
+        conversation is much longer than the history limit that
+        get_messages() loads.
+
+        Args:
+            conversation_id: UUID of the conversation.
+
+        Returns:
+            How many messages the conversation has, not counting archived ones.
+        """
+        async with self._session_factory() as session:
+            stmt = (
+                select(func.count())
+                .select_from(Message)
+                .where(Message.conversation_id == conversation_id, Message.archived.is_(False))
+            )
+            return int((await session.execute(stmt)).scalar_one())
 
     async def add_message(
         self,
@@ -211,6 +242,8 @@ class ConversationRepo:
             tool_calls: Serialised tool call payloads (for debugging).
             tool_results: Serialised tool result payloads (for debugging).
 
+        The conversation's updated_at is moved to this message's time.
+
         Returns:
             The newly created Message ORM object.
         """
@@ -229,6 +262,8 @@ class ConversationRepo:
                 tool_results=tool_results,
             )
             session.add(message)
+            await session.flush()
+            await _touch_conversation(session, conversation_id, message.created_at)
             await session.commit()
             await session.refresh(message)
             return message
@@ -240,11 +275,14 @@ class ConversationRepo:
         *,
         create_for_user_id: str | None = None,
         title: str | None = None,
+        metadata: dict[str, object] | None = None,
     ) -> None:
         """Save one chat turn (usually the user message and the reply) in one transaction.
 
         Either every row is saved or none is, so a failure can never leave a
-        question without its answer.
+        question without its answer. The conversation's updated_at moves to
+        the time of the newest message, so it lists first in
+        get_conversations_for_user().
 
         Args:
             conversation_id: The conversation the messages belong to.
@@ -256,6 +294,15 @@ class ConversationRepo:
                 so a failed first turn leaves no empty conversation behind.
             title: Title for the new conversation (only used with
                 create_for_user_id).
+            metadata: Extra key-value data for the conversation (the chat
+                request's "metadata"). It is merged into what is already
+                saved: new keys are added, a key sent again gets the new
+                value, and keys that are not sent are kept. None changes
+                nothing.
+
+        Raises:
+            ConversationNotFoundError: The conversation does not exist (and
+                create_for_user_id was not given).
         """
         async with self._session_factory() as session, session.begin():
             if create_for_user_id is not None:
@@ -265,60 +312,91 @@ class ConversationRepo:
                 # Write the conversation first, so the messages' foreign key
                 # always finds it.
                 await session.flush()
-            session.add_all(
-                Message(conversation_id=conversation_id, **fields) for fields in messages
-            )
+            rows = [Message(conversation_id=conversation_id, **fields) for fields in messages]
+            session.add_all(rows)
+            await session.flush()
+            newest = max((row.created_at for row in rows), default=datetime.now(UTC))
+            await _touch_conversation(session, conversation_id, newest, metadata)
 
-    async def replace_messages(
+    async def archive_messages(
         self,
         conversation_id: uuid.UUID,
-        new_messages: list[MessageDict],
+        message_ids: list[uuid.UUID],
+        summary: MessageDict,
+        summary_time: datetime,
     ) -> None:
-        """Replace all messages for a conversation with a new list.
+        """Mark messages as archived and add the summary that replaces them.
 
-        This method exists specifically to support rolling summarisation.
-        When ConversationManager.summarize_if_needed() compresses old
-        messages into a single summary, it calls this method to replace
-        the full Postgres history with the compressed version.
+        This supports rolling summarisation (see summarize_if_needed() in
+        memory/manager.py). Nothing is deleted: the old messages keep all
+        their data (times, tokens, cost, tool calls) and stay in the table
+        with archived=True. Only the summary row and the recent messages are
+        sent to the model from then on.
 
         Example — before and after summarisation:
-            Before: [msg1, msg2, ..., msg40, msg41, ..., msg50]  (50 rows)
-            After:  [summary_msg, msg41, ..., msg50]              (11 rows)
+            Before: [msg1, ..., msg40, msg41, ..., msg50]       (50 live rows)
+            After:  [msg1, ..., msg40]                           archived
+                    [summary, msg41, ..., msg50]                 live
 
-        WARNING: This is a destructive operation.  The deleted messages
-        cannot be recovered after this call.  The assumption is that their
-        content is captured in the summary message.
-
-        If you need an audit trail of every message ever sent, consider
-        a soft-delete pattern (add an `is_archived` column to the Message
-        table) rather than hard-deleting here.
+        Both changes happen in one transaction, so the model never sees the
+        old messages and the summary at the same time.
 
         Args:
-            conversation_id: The conversation whose messages to replace.
-            new_messages: The new compressed message list to write.
+            conversation_id: The conversation being summarised.
+            message_ids: IDs of the messages the summary replaces.
+            summary: The summary message (role "summary" and its text).
+            summary_time: The time to save the summary with. Pick a time just
+                before the first message that is kept, so the summary loads
+                in front of the recent messages.
         """
-        async with self._session_factory() as session:
-            # Delete all existing messages for this conversation
-            await session.execute(delete(Message).where(Message.conversation_id == conversation_id))
-
-            # Insert the new compressed messages. Each gets its own, slightly
-            # later time: in one transaction the database clock would give
-            # them all the same time, and they could reload in any order.
-            base_time = datetime.now(UTC)
-            for i, msg_dict in enumerate(new_messages):
-                message = Message(
+        async with self._session_factory() as session, session.begin():
+            await session.execute(
+                update(Message)
+                .where(Message.conversation_id == conversation_id, Message.id.in_(message_ids))
+                .values(archived=True)
+            )
+            session.add(
+                Message(
                     conversation_id=conversation_id,
-                    role=msg_dict.get("role", "assistant"),
-                    content=msg_dict.get("content", ""),
-                    model_messages=msg_dict.get("model_messages"),
-                    created_at=base_time + timedelta(microseconds=i),
+                    role=summary.get("role", "summary"),
+                    content=summary.get("content", ""),
+                    created_at=summary_time,
                 )
-                session.add(message)
-
-            await session.commit()
+            )
 
         logger.info(
-            "Messages replaced after summarisation",
+            "Messages archived after summarisation",
             conversation_id=str(conversation_id),
-            new_message_count=len(new_messages),
+            archived_count=len(message_ids),
         )
+
+
+async def _touch_conversation(
+    session: AsyncSession,
+    conversation_id: uuid.UUID,
+    at: datetime,
+    metadata: dict[str, object] | None = None,
+) -> None:
+    """Move a conversation's updated_at to `at` and merge in new metadata.
+
+    Called inside the transaction that saves new messages. The time is never
+    moved backwards. Raises ConversationNotFoundError if the conversation is
+    missing.
+    """
+    # populate_existing: read the row fresh, also when it was created earlier in
+    # this same transaction (its database defaults are not loaded yet).
+    conversation = await session.get(Conversation, conversation_id, populate_existing=True)
+    if conversation is None:
+        raise ConversationNotFoundError("Conversation not found")
+    current = conversation.updated_at
+    if current is None or _as_utc(at) > _as_utc(current):
+        conversation.updated_at = at
+    if metadata:
+        # Assign a new dict: SQLAlchemy does not notice changes made inside
+        # the old one.
+        conversation.metadata_ = {**(conversation.metadata_ or {}), **metadata}
+
+
+def _as_utc(value: datetime) -> datetime:
+    """Treat a time without a timezone (SQLite gives those back) as UTC."""
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)

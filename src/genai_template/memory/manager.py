@@ -38,23 +38,39 @@ Postgres is the source of truth.  If Redis restarts or a key expires, the
 full history is always recoverable from the database.
 
 ───────────────────────────────────────────────────────────────────────────────
-ROLLING SUMMARISATION
+LONG CONVERSATIONS: THE HISTORY LIMIT AND ROLLING SUMMARISATION
 ───────────────────────────────────────────────────────────────────────────────
-Without summarisation, passing a long conversation to an LLM is risky:
+Without a limit, passing a long conversation to an LLM is risky:
   - Past a certain length, the API call fails (context window exceeded).
   - Even before that limit, very long contexts are slower and more expensive.
 
-Rolling summarisation solves this by compressing old messages into a single
-"summary" message when the conversation exceeds a token threshold:
+This launchpad handles it in two simple steps:
 
-    Before:  [msg1, msg2, ..., msg40, msg41, ..., msg50]
-             (all 50 messages passed to the LLM — expensive, slow)
+1. HISTORY LIMIT. Only the newest MEMORY__HISTORY_LIMIT messages (default 50)
+   are loaded and sent to the model; the Redis cache holds the same number.
+   50 is just an example; change it to suit your app. Older messages are
+   not deleted, they stay in the database.
 
-    After:   [summary("earlier: user asked X, we said Y..."), msg41, ..., msg50]
-             (1 summary + last 10 messages — cheap, fast)
+2. ROLLING SUMMARY (opt-in). summarize_if_needed() folds the older messages
+   into one "summary" message, so their gist is not lost. It runs when the
+   live history is over a token threshold, or has more messages than the
+   history limit (counted with a COUNT query, so a very long conversation is
+   counted fully, not just its newest 50):
 
-The summary is stored in both Redis and Postgres so it persists across
-sessions.  On future turns, the summary is loaded just like any message.
+    Before:  [msg1, msg2, ..., msg40, msg41, ..., msg50]   all live
+    After:   msg1 ... msg40 are marked archived (kept, never deleted)
+             [summary("earlier: user asked X, we said Y..."), msg41, ..., msg50]
+             is what the model sees from now on: 1 summary + last 10 messages
+
+   Nothing is deleted: archived messages keep all their data, and
+   GET /sessions/{id}/messages still shows them (with "archived": true).
+
+How you could make it smarter later (not needed for a launchpad):
+  - count real tokens with the provider's tokenizer instead of the estimate
+    in token_utils.py;
+  - run summarisation in a background job instead of after the reply;
+  - keep a summary per topic, or search old messages (RAG over history)
+    instead of one rolling summary.
 
 Summarisation is opt-in.  You call summarize_if_needed() explicitly from
 the service layer rather than having it happen automatically on load.  This
@@ -143,8 +159,9 @@ class ConversationManager:
         conversation_repo: ConversationRepo,
         session_cache: SessionCache,
         default_token_budget: int = 4000,
+        history_limit: int = 50,
     ) -> None:
-        """Wire the manager's Postgres repo, Redis cache, and default token budget.
+        """Wire the manager's Postgres repo, Redis cache, token budget and history limit.
 
         Args:
             conversation_repo: Postgres repository for durable storage.
@@ -155,10 +172,14 @@ class ConversationManager:
                 Does NOT delete them from storage — they remain in Postgres.
                 Default: 4000 tokens (leaves room for the LLM response in
                 an 8k-context-window model).
+            history_limit: How many of the newest messages are loaded for
+                the model (MEMORY__HISTORY_LIMIT). Default 50, which is just
+                an example; see the module docstring.
         """
         self._repo = conversation_repo
         self._cache = session_cache
         self._default_token_budget = default_token_budget
+        self._history_limit = history_limit
 
     # ─── Ownership ───────────────────────────────────────────────────────────
     async def ensure_owned(self, conversation_id: uuid.UUID, user_id: str) -> None:
@@ -224,7 +245,11 @@ class ConversationManager:
         return to_model_messages(rows, text_only=text_only)
 
     async def _load_rows(self, conversation_id: uuid.UUID) -> list[MessageDict]:
-        """Get all saved messages of a conversation: Redis first, then the database."""
+        """Get the newest live messages of a conversation: Redis first, then the database.
+
+        At most history_limit messages, never archived ones (the summary row
+        stands in for those).
+        """
         # ── Try Redis first (fast path) ──────────────────────────────────────
         cached = await self._cache.get_messages(conversation_id)
         if cached is not None:
@@ -234,7 +259,7 @@ class ConversationManager:
 
         # ── Cache miss — load from Postgres ──────────────────────────────────
         logger.debug("Cache miss, loading from DB", conversation_id=str(conversation_id))
-        db_messages = await self._repo.get_messages(conversation_id)
+        db_messages = await self._repo.get_messages(conversation_id, limit=self._history_limit)
         messages = [_to_message_dict(msg) for msg in db_messages]
 
         # Repopulate Redis so the next turn is fast
@@ -253,6 +278,9 @@ class ConversationManager:
         - Exporting conversation history
         - Running analytics over past messages
 
+        Archived messages (folded into a summary) are included, so this is
+        everything that was said.
+
         Do NOT use this as message_history for agent.run() — it could
         include thousands of tokens and overflow the context window.
         Use load() for agent calls.
@@ -264,7 +292,9 @@ class ConversationManager:
         Returns:
             Full message list, oldest first, up to `limit` messages.
         """
-        db_messages = await self._repo.get_messages(conversation_id, limit=limit)
+        db_messages = await self._repo.get_messages(
+            conversation_id, limit=limit, include_archived=True
+        )
         return [MessageDict(role=msg.role, content=msg.content) for msg in db_messages]
 
     # ─── Append ──────────────────────────────────────────────────────────────
@@ -342,6 +372,7 @@ class ConversationManager:
         tokens_in: int | None = None,
         tokens_out: int | None = None,
         latency_ms: int | None = None,
+        metadata: dict[str, object] | None = None,
     ) -> None:
         """Save a finished turn: the user's message and the reply, together.
 
@@ -365,6 +396,11 @@ class ConversationManager:
             tokens_in: Input tokens, from result.usage().input_tokens.
             tokens_out: Output tokens, from result.usage().output_tokens.
             latency_ms: How long the agent call took.
+            metadata: The chat request's "metadata". Saved on the
+                conversation and merged with what an earlier turn sent (new
+                keys added, repeated keys get the new value).
+
+        The conversation's updated_at moves to this turn, so it lists first.
 
         Example:
             result = await agent.run(message, deps=deps, message_history=history)
@@ -404,6 +440,7 @@ class ConversationManager:
             ],
             create_for_user_id=create_for_user_id,
             title=_auto_title(user_message) if create_for_user_id is not None else None,
+            metadata=metadata,
         )
         if create_for_user_id is not None:
             logger.info(
@@ -520,26 +557,28 @@ class ConversationManager:
         threshold_tokens: int = 4000,
         keep_last_n: int = 10,
     ) -> bool:
-        """Compress old messages into a rolling summary if the conversation is too long.
+        """Fold old messages into a rolling summary if the conversation is too long.
 
-        This method is safe to call after every turn — it checks the token
-        count first and does nothing if the conversation is still short enough.
+        Safe to call after every turn: it does nothing while the conversation
+        is short. Steps:
 
-        1. Load the current cached messages.
-        2. Estimate total token count.
-        3. If over threshold_tokens, split into (old_messages, recent_messages).
-        4. Call summarizer(old_messages) to get a compressed summary string.
-        5. Replace old_messages with a single summary message.
-        6. Update both Redis cache and Postgres with the new compressed history.
+        1. Count the live (not archived) messages with a COUNT query, so the
+           true length is known even past the history limit.
+        2. Summarise if there are more messages than the history limit (the
+           model would otherwise silently lose the oldest ones), or if they
+           are over threshold_tokens.
+        3. Keep the newest keep_last_n messages as they are; pass the older
+           ones to summarizer() to get a short summary text.
+        4. Mark the older messages archived and add the summary row (one
+           transaction). Nothing is deleted.
+        5. Clear the Redis cache, so the next load reads [summary, *recent]
+           from the database.
 
-        The new Postgres state after summarisation:
+        Afterwards the model sees:
             [summary_message, msg41, msg42, ..., msg50]  ← summary + recent
 
-        Recommended: call after the assistant's response is persisted, once per
-        turn.  Since the method returns immediately when under the threshold,
-        the overhead is just one Redis LRANGE call for short conversations.
+        Recommended: call after the reply is saved, once per turn:
 
-            # In your service, after append():
             was_summarised = await manager.summarize_if_needed(
                 conversation_id=conversation_id,
                 summarizer=my_summarizer,
@@ -547,8 +586,7 @@ class ConversationManager:
 
         The summarizer is an async function you provide — the manager stays
         decoupled from any specific LLM.  See the module docstring for an
-        example implementation.  If summarizer=None, the method logs a
-        warning and returns False without doing anything.
+        example implementation.  If summarizer=None, nothing happens.
 
         Args:
             conversation_id: The conversation to check and possibly summarise.
@@ -556,9 +594,11 @@ class ConversationManager:
                 If None, summarisation is skipped.
             threshold_tokens: Token count above which summarisation is
                 triggered.  Default 4000.
-            keep_last_n: Number of recent messages to preserve verbatim
-                after summarisation.  The rest are compressed.
+            keep_last_n: Number of recent messages to keep as they are.
+                The rest are summarised.
                 Default 10 (5 turns = 5 user + 5 assistant messages).
+                Lowered to history_limit - 1 if bigger, so the summary and
+                the kept messages always fit in the history window.
 
         Returns:
             True if summarisation was performed, False otherwise.
@@ -572,46 +612,54 @@ class ConversationManager:
             )
             return False
 
-        # ── Step 1: Load current messages ────────────────────────────────────
-        # Use get_full_history (no windowing) so we see the true length
-        messages = await self._cache.get_messages(conversation_id)
-        if messages is None:
-            # Not in cache yet — load from DB
-            db_messages = await self._repo.get_messages(conversation_id)
-            messages = [_to_message_dict(m) for m in db_messages]
+        # The summary plus the kept messages must fit in the history window,
+        # otherwise the summary itself would be cut off when loading.
+        keep_last_n = max(0, min(keep_last_n, self._history_limit - 1))
 
-        # ── Step 2: Check if summarisation is needed ─────────────────────────
+        # ── Step 1: Count the true length (not capped at the history limit) ──
+        live_count = await self._repo.count_messages(conversation_id)
+        if live_count <= keep_last_n:
+            return False
+
+        # Load every live message. This is cheap: either the conversation is
+        # within the history limit, or it is over it and gets summarised now.
+        rows = await self._repo.get_messages(conversation_id, limit=live_count)
+        messages = [_to_message_dict(m) for m in rows]
+
+        # ── Step 2: Decide ───────────────────────────────────────────────────
         total_tokens = estimate_messages_tokens(messages)
-        if total_tokens <= threshold_tokens:
+        over_limit = live_count > self._history_limit
+        if total_tokens <= threshold_tokens and not over_limit:
             logger.debug(
-                "Conversation under token threshold — no summarisation needed",
+                "Conversation short enough — no summarisation needed",
                 conversation_id=str(conversation_id),
                 total_tokens=total_tokens,
                 threshold=threshold_tokens,
+                message_count=live_count,
             )
             return False
 
         logger.info(
-            "Token threshold exceeded — summarising",
+            "Conversation too long — summarising",
             conversation_id=str(conversation_id),
             total_tokens=total_tokens,
             threshold=threshold_tokens,
+            message_count=live_count,
+            history_limit=self._history_limit,
             keep_last_n=keep_last_n,
         )
 
-        # ── Step 3: Split into old (to compress) and recent (to keep) ────────
+        # ── Step 3: Split into old (to summarise) and recent (to keep) ───────
         to_summarise, to_keep = split_for_summarization(messages, keep_last_n)
-
         if not to_summarise:
-            # Not enough old messages to summarise
             return False
+        old_rows, kept_rows = rows[: len(to_summarise)], rows[len(to_summarise) :]
 
-        # ── Step 4: Call the summarizer ───────────────────────────────────────
         try:
             summary_text = await summarizer(to_summarise)
         except Exception as exc:
             # Summarisation failed — log but don't crash the request.
-            # The conversation continues without compression.
+            # The conversation continues without a summary.
             logger.error(
                 "Summarisation failed",
                 conversation_id=str(conversation_id),
@@ -619,28 +667,32 @@ class ConversationManager:
             )
             return False
 
-        # ── Step 5: Build the new compressed message list ─────────────────────
+        # ── Step 4: Archive the old messages and save the summary ────────────
         summary_message = make_summary_message(summary_text)
-        new_messages: list[MessageDict] = [summary_message, *list(to_keep)]
+        # Just before the first kept message, so the summary loads first
+        # (or now, if no messages are kept).
+        summary_time = (
+            kept_rows[0].created_at - timedelta(microseconds=1) if kept_rows else datetime.now(UTC)
+        )
+        await self._repo.archive_messages(
+            conversation_id,
+            [row.id for row in old_rows],
+            summary_message,
+            summary_time,
+        )
 
-        # ── Step 6: Persist the compressed history ────────────────────────────
-
-        # Update Redis cache with the compressed history
-        await self._cache.set_messages(conversation_id, new_messages)
-
-        # Update Postgres: delete the old individual messages and replace
-        # them with the summary + recent messages.
-        # We do this by deleting the conversation's messages and re-inserting —
-        # this is safe because Postgres is the archive, not the primary index.
-        await self._repo.replace_messages(conversation_id, new_messages)
+        # ── Step 5: Clear the cache; the next load reads summary + recent ────
+        # Not rebuilt from `messages`: a turn saved while the summariser was
+        # running would be missing from that list.
+        await self._invalidate_cache_quietly(conversation_id)
 
         logger.info(
             "Summarisation complete",
             conversation_id=str(conversation_id),
-            original_message_count=len(messages),
-            compressed_message_count=len(new_messages),
+            archived_count=len(old_rows),
+            live_message_count=len(to_keep) + 1,
             tokens_before=total_tokens,
-            tokens_after=estimate_messages_tokens(new_messages),
+            tokens_after=estimate_messages_tokens([summary_message, *to_keep]),
         )
 
         return True

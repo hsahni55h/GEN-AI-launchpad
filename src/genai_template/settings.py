@@ -160,8 +160,17 @@ class RedisSettings(BaseModel):
     url: str = "redis://localhost:6379/0"
     # How long an idle chat session stays in the cache, in seconds.
     session_ttl_seconds: int = 1800
-    # How many recent messages per session are kept in the cache.
-    max_cached_messages: int = 50
+
+
+class MemorySettings(BaseModel):
+    """How much of a conversation the model gets to see. Variables start with MEMORY__."""
+
+    # How many of the newest messages of a conversation are loaded and sent to
+    # the model (and kept in the Redis cache). Older messages stay saved in the
+    # database; they are just not sent. 50 is just an example; change it to
+    # suit your app. A rolling summary (memory/manager.py) can fold the older
+    # messages into one short note so their gist is not lost.
+    history_limit: int = Field(default=50, ge=1)
 
 
 class VectorStoreSettings(BaseModel):
@@ -301,6 +310,7 @@ class Settings(BaseSettings):
     llm: LLMSettings = Field(default_factory=LLMSettings)
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
     redis: RedisSettings = Field(default_factory=RedisSettings)
+    memory: MemorySettings = Field(default_factory=MemorySettings)
     vector_store: VectorStoreSettings = Field(default_factory=VectorStoreSettings)
     phoenix: PhoenixSettings = Field(default_factory=PhoenixSettings)
     prompt_store: PromptStoreSettings = Field(default_factory=PromptStoreSettings)

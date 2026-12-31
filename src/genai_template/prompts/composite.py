@@ -17,6 +17,7 @@ from genai_template.observability.logging import get_logger
 from genai_template.prompts.db_store import DbPromptStore
 from genai_template.prompts.models import PromptTemplate
 from genai_template.prompts.rendering import render_prompt
+from genai_template.prompts.store import version_sort_key
 from genai_template.prompts.yaml_store import YamlPromptStore
 
 logger = get_logger(__name__)
@@ -53,21 +54,22 @@ class CompositePromptStore:
         return await self._yaml_store.get(name, version)
 
     async def list_versions(self, name: str) -> list[str]:
-        # TODO(style-pass): docstring says DB versions are listed first, but the
-        # result below is alphabetically sorted, not ordered by source.
-        """Merge versions from both stores (DB versions listed first).
+        """Merge the versions from both stores into one list, oldest first.
+
+        A version found in both stores is listed once. The order is the
+        natural one from version_sort_key() (v9 before v10).
 
         Args:
             name: Name of the prompt to look up.
 
         Returns:
-            Sorted list of the union of DB and YAML version strings.
+            The union of DB and YAML version strings, oldest first.
         """
         versions: set[str] = set()
         if self._db_store:
             versions.update(await self._db_store.list_versions(name))
         versions.update(await self._yaml_store.list_versions(name))
-        return sorted(versions)
+        return sorted(versions, key=version_sort_key)
 
     async def render(self, name: str, version: str | None = None, **variables: object) -> str:
         """Look up a prompt (DB-first, YAML-fallback) and fill in its {{ jinja }} placeholders.
