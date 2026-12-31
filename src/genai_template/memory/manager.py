@@ -92,6 +92,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from genai_template.exceptions import ConversationNotFoundError
 from genai_template.memory.conversation_repo import ConversationRepo
 from genai_template.memory.model_messages import (
     dump_model_messages,
@@ -158,6 +159,27 @@ class ConversationManager:
         self._repo = conversation_repo
         self._cache = session_cache
         self._default_token_budget = default_token_budget
+
+    # ─── Ownership ───────────────────────────────────────────────────────────
+    async def ensure_owned(self, conversation_id: uuid.UUID, user_id: str) -> None:
+        """Check that a conversation exists and belongs to `user_id`.
+
+        Call this before continuing a conversation whose id came from a
+        client. A conversation that belongs to someone else gets exactly the
+        same error as one that doesn't exist, so a caller can't find out which
+        ids are real (the same rule as the /sessions endpoints).
+
+        Args:
+            conversation_id: The conversation the client wants to continue.
+            user_id: The logged-in user.
+
+        Raises:
+            ConversationNotFoundError: The conversation doesn't exist or
+                belongs to another user. The API turns this into a 404.
+        """
+        conversation = await self._repo.get_conversation(conversation_id)
+        if conversation is None or conversation.user_id != user_id:
+            raise ConversationNotFoundError("Conversation not found")
 
     # ─── Load ────────────────────────────────────────────────────────────────
     async def load(
