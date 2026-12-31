@@ -1,35 +1,16 @@
-"""Turn saved message rows into pydantic-ai ModelMessages, and back.
+"""Turn saved message rows into pydantic-ai messages, and back.
 
-WHY THIS FILE EXISTS
-pydantic-ai's `agent.run(..., message_history=...)` only accepts a list of
-`ModelMessage` objects (`ModelRequest` / `ModelResponse`). It does not accept
-`{"role": ..., "content": ...}` dicts. So we save the real pydantic-ai
-messages of every turn, and give them back to the agent on the next turn.
+pydantic-ai's agent.run(message_history=...) needs ModelMessage objects, not
+{"role", "content"} dicts. So each turn's real messages (including tool calls)
+are saved as JSON in the `model_messages` field, next to the readable text:
 
-HOW A TURN IS SAVED
-After a run, `result.new_messages()` holds everything that happened in that
-turn, for example:
+    ModelRequest(user prompt)             -> saved on the "user" row
+    ModelResponse(tool call), ...,
+    ModelResponse(final answer)           -> saved on the "assistant" row
 
-    ModelRequest(user prompt)            <- saved on the "user" row
-    ModelResponse(tool call)             \\
-    ModelRequest(tool result)             > saved on the "assistant" row
-    ModelResponse(final answer)          /
-    ModelRequest(final result processed) /
-
-Each row keeps its own part in the `model_messages` JSON column, next to the
-readable `role` / `content` text that the sessions API lists. `split_turn()`
-does this split.
-
-HOW HISTORY IS REBUILT
-`to_model_messages()` walks the rows in order. A row with saved
-`model_messages` is loaded exactly as it was saved. A row without them (a
-rolling summary, an orchestrated or fan-out reply, or data saved before this
-column existed)
-is turned into a simple message from its role and text.
-
-To store messages somewhere else (a file, another database), keep using
-`dump_model_messages()` / `load_model_messages()`. They use pydantic-ai's own
-`ModelMessagesTypeAdapter`, so the format stays correct across versions.
+to_model_messages() rebuilds the history. A row without saved messages (a
+summary, or a fan-out reply) is rebuilt from its role and text. To store
+messages elsewhere, use dump_model_messages() and load_model_messages().
 """
 
 from __future__ import annotations
@@ -51,7 +32,7 @@ from genai_template.memory.token_utils import SUMMARY_ROLE, MessageDict
 
 def dump_model_messages(messages: list[ModelMessage]) -> list[dict[str, Any]]:
     """Turn pydantic-ai messages into plain JSON data (for a JSON column or Redis)."""
-    # pydantic types dump_python() as returning Any; the annotation says what it is.
+    # dump_python() is typed as Any; the annotation tells mypy the real type.
     data: list[dict[str, Any]] = ModelMessagesTypeAdapter.dump_python(messages, mode="json")
     return data
 
@@ -64,11 +45,10 @@ def load_model_messages(data: list[dict[str, Any]]) -> list[ModelMessage]:
 def split_turn(
     new_messages: list[ModelMessage],
 ) -> tuple[list[ModelMessage], list[ModelMessage]]:
-    """Split one run's new messages into (user side, assistant side).
+    """Split one run's new messages into (user part, assistant part).
 
-    The first message of a run is always the request that carries the
-    user's prompt. Everything after it (tool calls, tool results and the
-    final answer) belongs to the assistant's reply.
+    The first message of a run is always the user's prompt. Everything after
+    it (tool calls, tool results and the final answer) is the reply.
 
     Example:
         user_part, reply_part = split_turn(result.new_messages())
@@ -80,12 +60,11 @@ def to_model_messages(rows: list[MessageDict], *, text_only: bool = False) -> li
     """Rebuild the pydantic-ai message history from saved rows, oldest first.
 
     Args:
-        rows: Saved messages in chronological order (see MessageDict).
-        text_only: Ignore the saved model messages and replay only the
-            readable text of each row. Use this for an agent that has
-            different tools than the one that answered (for example the
-            router). Old tool calls for tools it does not have would confuse
-            it, and some providers reject them.
+        rows: Saved messages, oldest first (see MessageDict).
+        text_only: Replay only the text of each row, not the saved tool
+            calls. Use this for an agent with different tools (such as the
+            router): tool calls for tools it lacks confuse it, and some
+            providers reject them.
 
     Returns:
         A list ready for `agent.run(..., message_history=...)`.
@@ -101,12 +80,11 @@ def to_model_messages(rows: list[MessageDict], *, text_only: bool = False) -> li
 
 
 def _from_text(role: str, content: str) -> ModelMessage:
-    """Build a simple pydantic-ai message from a role and its text.
+    """Build a pydantic-ai message from a role and its text.
 
-    - "assistant" becomes a model reply.
-    - "summary" and "system" become a system note, so the model reads a
-      rolling summary as background, not as something the user said.
-    - anything else becomes a user message.
+    "assistant" becomes a model reply. "summary" and "system" become a system
+    note, so the model reads a summary as background, not as something the
+    user said. Anything else becomes a user message.
     """
     if role == "assistant":
         return ModelResponse(parts=[TextPart(content=content)])
