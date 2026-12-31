@@ -34,7 +34,6 @@ dependencies = [
     "opentelemetry-sdk>=1.29.0",
     "opentelemetry-exporter-otlp>=1.29.0",
     "sse-starlette>=2.1.0",
-    "watchdog>=6.0.0",
     "aiosqlite>=0.20.0",
 ]
 
@@ -74,6 +73,9 @@ dev = [
     "fakeredis>=2.26.0",
     "pre-commit>=4.0.0",
     "types-pyyaml>=6.0.12.20260510",
+    # Reloads prompt files when you edit them (PROMPT_STORE__HOT_RELOAD=true).
+    # A dev tool only: without it the app works, with hot reload off.
+    "watchdog>=6.0.0",
 ]
 
 [build-system]

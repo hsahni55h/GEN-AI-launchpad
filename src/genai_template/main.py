@@ -46,8 +46,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     yield
     # Shutdown: flush traces and close connections
     shutdown_tracing()
-    # Dispose database engine
     container: ApplicationContainer = app.state.container
+    # Stop the prompt file watcher thread (only running with hot reload on)
+    container.yaml_prompt_store().close()
+    # Dispose database engine
     engine = container.db_engine()
     from genai_template.persistence.database import dispose_engine
 

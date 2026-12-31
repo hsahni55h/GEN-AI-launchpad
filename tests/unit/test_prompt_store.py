@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import tempfile
 from pathlib import Path
 
@@ -10,12 +11,14 @@ import yaml
 from jinja2.exceptions import SecurityError, UndefinedError
 
 from genai_template.exceptions import PromptNotFoundError
+from genai_template.main import create_app
 from genai_template.prompts.composite import CompositePromptStore
 from genai_template.prompts.db_store import DbPromptStore
 from genai_template.prompts.models import PromptTemplate
 from genai_template.prompts.rendering import render_prompt
 from genai_template.prompts.store import version_sort_key
 from genai_template.prompts.yaml_store import YamlPromptStore
+from genai_template.settings import Settings
 
 
 @pytest.fixture
@@ -217,3 +220,49 @@ async def test_db_enabled_prefers_the_database_version(migrated_database_url: st
         assert template.template == "From the DB."
     finally:
         await container.db_engine().dispose()
+
+
+# ─── Hot reload watcher (bug 55) ─────────────────────────────────────────────
+
+
+async def test_store_works_without_watchdog(
+    prompt_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With watchdog missing, hot reload is simply off and prompts still load."""
+    # A None entry in sys.modules makes "import watchdog..." raise ImportError.
+    monkeypatch.setitem(sys.modules, "watchdog.events", None)
+    monkeypatch.setitem(sys.modules, "watchdog.observers", None)
+
+    store = YamlPromptStore(prompts_dir=prompt_dir, hot_reload=True)
+
+    assert store._observer is None
+    assert await store.list_versions("system/test_agent") == ["v1"]
+    store.close()  # nothing to stop, still fine
+
+
+def test_close_stops_the_watcher(prompt_dir: Path) -> None:
+    store = YamlPromptStore(prompts_dir=prompt_dir, hot_reload=True)
+    observer = store._observer
+    assert observer is not None and observer.is_alive()
+
+    store.close()
+
+    assert not observer.is_alive()
+    assert store._observer is None
+    store.close()  # safe to call twice
+
+
+async def test_app_shutdown_stops_the_watcher(prompt_dir: Path) -> None:
+    settings = Settings(
+        ENV="test",
+        phoenix={"enabled": False},
+        llm={"model": "test"},
+        prompt_store={"yaml_dir": prompt_dir, "hot_reload": True},
+    )
+    app = create_app(settings)
+
+    async with app.router.lifespan_context(app):
+        observer = app.state.container.yaml_prompt_store()._observer
+        assert observer is not None and observer.is_alive()
+
+    assert not observer.is_alive()
