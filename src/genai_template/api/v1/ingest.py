@@ -1,44 +1,24 @@
-"""Ingestion endpoints — POST /ingest and DELETE /ingest/{source}.
+"""Endpoints to add documents to the knowledge base and remove them again.
 
-These endpoints give you a REST interface to the RAG ingestion pipeline:
+The knowledge base is what the QA agent searches before it answers (this is
+RAG: retrieval-augmented generation). Ingesting a document splits it into
+chunks (small pieces of text), turns each into an embedding (a list of
+numbers that captures its meaning) and saves them in the vector store.
 
-  POST   /ingest               — Ingest text into the knowledge base
-  DELETE /ingest/{source}      — Remove all chunks for a document source
-  GET    /ingest/sources        — List the sources in the knowledge base
+    POST   /ingest            add a document's text
+    DELETE /ingest/{source}   remove every chunk of one document
+    GET    /ingest/sources    list the documents in the knowledge base
 
-There is deliberately no "ingest a file from a path on the server" endpoint.
-Letting a caller name a server path means they could read any file the server
-can read (passwords, keys, config). If you have a file, read it on your side and
-send its text to POST /ingest instead.
+Example, under the default /api/v1 prefix:
 
-───────────────────────────────────────────────────────────────────────────────
-QUICK START — complete RAG workflow
-───────────────────────────────────────────────────────────────────────────────
-1. Ingest a document:
-    POST /api/v1/ingest
-    {
-      "text": "Our refund policy allows returns within 30 days...",
-      "source": "refund_policy.txt"
-    }
-
-2. Ask a question (the agent will search the knowledge base automatically):
-    POST /api/v1/chat
-    {"message": "What is the refund policy?"}
-
-3. Remove the document later:
+    POST /api/v1/ingest  {"text": "Refunds within 30 days...", "source": "refund_policy.txt"}
+    POST /api/v1/chat    {"message": "What is the refund policy?"}
     DELETE /api/v1/ingest/refund_policy.txt
 
-───────────────────────────────────────────────────────────────────────────────
-CHUNKING PARAMETERS
-───────────────────────────────────────────────────────────────────────────────
-The request body accepts optional chunking parameters so callers can tune
-quality for their document type:
-
-  chunk_strategy  "fixed" (default) or "paragraph"
-  chunk_size      target characters per chunk (default 512 ≈ 128 tokens)
-  chunk_overlap   overlap between chunks (default 64 ≈ 16 tokens)
-
-See rag/chunker.py for guidance on choosing values.
+There is no "ingest a file from a server path" endpoint on purpose: it would
+let a caller read any file the server can read. Read the file on your side
+and send its text. For chunk_strategy, chunk_size and chunk_overlap advice,
+see rag/chunker.py.
 """
 
 from __future__ import annotations
@@ -59,9 +39,8 @@ MAX_SOURCE_LENGTH = 500
 MAX_METADATA_KEYS = 50
 
 
-# ─── Request / Response Models ───────────────────────────────────────────────
 class IngestTextRequest(BaseModel):
-    """Request body for POST /ingest."""
+    """Request body for POST /ingest: the text, its source name and chunk settings."""
 
     # Unknown fields are an error (422), so a typo such as "session_id"
     # instead of "conversation_id" is reported instead of silently ignored.
@@ -69,7 +48,7 @@ class IngestTextRequest(BaseModel):
 
     text: str = Field(
         min_length=1,
-        max_length=2_000_000,  # ~500k tokens — generous limit for large documents
+        max_length=2_000_000,  # about 500k tokens, enough for a large document
         description="The full document text to ingest into the knowledge base",
     )
     source: str = Field(
@@ -136,14 +115,12 @@ class ListSourcesResponse(BaseModel):
     count: int
 
 
-# ─── Dependency helper ───────────────────────────────────────────────────────
 def get_ingestion_service(request: Request) -> IngestionService:
-    """Resolve IngestionService from the single app-wide container (built once in main.py)."""
+    """Return the IngestionService from the app-wide container that main.py builds once."""
     container: ApplicationContainer = request.app.state.container
     return container.ingestion_service()
 
 
-# ─── Endpoints ───────────────────────────────────────────────────────────────
 @router.post("", response_model=IngestResponse, status_code=status.HTTP_201_CREATED)
 async def ingest_text(
     body: IngestTextRequest,
@@ -151,12 +128,11 @@ async def ingest_text(
     request_id: RequestId,
     service: IngestionService = Depends(get_ingestion_service),
 ) -> IngestResponse:
-    """Ingest a text document into the knowledge base.
+    """Add a document's text to the knowledge base.
 
-    Splits the text into chunks, embeds them, and stores them in the vector
-    store.  The chunks become immediately searchable by the QA agent.
-
-    After ingesting, use POST /chat to ask questions about the document.
+    The text is split into chunks, turned into embeddings and saved. The QA
+    agent can search it right away; ask about it with POST /chat. Sending the
+    same source again replaces the old version.
     """
     try:
         result = await service.ingest_text(
@@ -187,17 +163,16 @@ async def delete_document(
     request_id: RequestId,
     service: IngestionService = Depends(get_ingestion_service),
 ) -> DeleteResponse:
-    """Remove all chunks for a document from the knowledge base.
+    """Remove a document from the knowledge base.
 
-    Deletes every chunk whose source matches the given identifier.
-    The source must match exactly what was used when ingesting.
+    Deletes every chunk whose source is exactly the one given when it was
+    ingested. The source may contain slashes, for example:
 
-    Example:
         DELETE /api/v1/ingest/policy.txt
         DELETE /api/v1/ingest/https://example.com/page
 
-    If the source doesn't exist, the 404 message is deliberately plain. It does
-    not list the sources that do exist, because those may belong to other users.
+    An unknown source gets a plain 404 that does not list other sources,
+    because those may belong to other users.
     """
     removed = await service.delete_document(source)
 
@@ -222,7 +197,7 @@ async def list_sources(
 ) -> ListSourcesResponse:
     """List the sources of all documents in the knowledge base, sorted.
 
-    The list comes from the vector store itself. With the default in_memory
+    The list comes from the vector store itself. With the default in-memory
     store it is empty again after a restart, like the documents.
     """
     sources = await service.list_sources()

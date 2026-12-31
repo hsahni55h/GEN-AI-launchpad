@@ -1,4 +1,10 @@
-"""Router aggregation — includes all API v1 route modules."""
+"""Join all v1 endpoint files into one router, `api_router`.
+
+main.py mounts `api_router` under the API__API_PREFIX setting (default
+/api/v1), so every endpoint, health checks included, lives under it.
+To add a new group of endpoints, create a file in v1/ with its own
+`router = APIRouter(...)` and add one `include_router` line below.
+"""
 
 from __future__ import annotations
 
@@ -11,10 +17,8 @@ from genai_template.api.v1.sessions import router as sessions_router
 
 api_router = APIRouter()
 
-# Health checks are at the root (no prefix) for load balancer probes
 api_router.include_router(health_router)
 
-# Application routes under /api/v1
 api_router.include_router(chat_router)
 api_router.include_router(sessions_router)
 api_router.include_router(ingest_router)

@@ -1,14 +1,15 @@
-"""Health check endpoints — liveness and readiness probes.
+"""Health checks that tell Docker, Kubernetes or a load balancer if the app is OK.
 
-/health (liveness): "is the process up?". Cheap, touches nothing else. Use it
-    for Docker HEALTHCHECK and Kubernetes livenessProbe; a failure there means
-    "restart the app".
+/health (liveness): "is the process up?". Cheap and touches nothing else. Use
+    it for Docker HEALTHCHECK and Kubernetes livenessProbe; a failure there
+    means "restart the app".
 
 /ready (readiness): "can the app serve requests right now?". Checks the
-    database, Redis and the vector store, each with a short timeout, all at
-    the same time. Answers 200 when all are fine, or 503 naming what failed:
+    database, Redis and the vector store at the same time, each with a short
+    timeout. Answers 200 when all are fine, or 503 naming what failed:
 
-        {"status": "not_ready", "checks": {"database": "ok", "redis": "failed", "vector_store": "ok"}}
+        {"status": "not_ready",
+         "checks": {"database": "ok", "redis": "failed", "vector_store": "ok"}}
 
     Use it for Kubernetes readinessProbe or a load balancer, so traffic only
     goes to app instances that can reach their dependencies.
@@ -42,7 +43,7 @@ CHECK_TIMEOUT_SECONDS = 2.0
 
 @router.get("/health")
 async def health() -> dict[str, str]:
-    """Liveness probe — returns 200 if the process is up."""
+    """Return 200 if the app process is running. Checks nothing else."""
     return {"status": "ok"}
 
 
@@ -83,7 +84,7 @@ async def _run_check(name: str, container: ApplicationContainer) -> str:
 
 @router.get("/ready", response_model=None)
 async def readiness(request: Request) -> dict[str, Any] | JSONResponse:
-    """Readiness probe — 200 if the database, Redis and vector store answer, else 503."""
+    """Return 200 if the database, Redis and vector store all answer, else 503."""
     container: ApplicationContainer = request.app.state.container
     names = list(_CHECKS)
     results = await asyncio.gather(*(_run_check(name, container) for name in names))
