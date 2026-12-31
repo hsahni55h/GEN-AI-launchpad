@@ -213,11 +213,14 @@ def test_app_and_container_share_one_settings_object(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setenv("ENV", "test")
     monkeypatch.setenv("PHOENIX__ENABLED", "false")
+    monkeypatch.setenv("LLM__MODEL", "test")
 
     app = create_app()
     assert app.state.settings is get_settings()
     assert app.state.container.settings() is app.state.settings
 
-    own_settings = Settings(_env_file=None, ENV="test", phoenix={"enabled": False})
+    own_settings = Settings(
+        _env_file=None, ENV="test", phoenix={"enabled": False}, llm={"model": "test"}
+    )
     app = create_app(own_settings)
     assert app.state.container.settings() is own_settings

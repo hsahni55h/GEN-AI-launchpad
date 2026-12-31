@@ -35,6 +35,17 @@ and OpenAI-compatible servers. Other providers need their extra, e.g.
 
 To add a provider that needs more than a key (like Azure needs an endpoint),
 add its settings to LLMSettings and one `if` branch to build_provider() below.
+
+RELIABILITY
+The model is wrapped in a ReliableModel (llm/reliable_model.py), which adds
+the LLM__TIMEOUT, retries (LLM__MAX_RETRIES), LLM__TEMPERATURE and
+LLM__MAX_TOKENS, and turns provider failures into clear API errors.
+
+MISSING KEYS
+main.py builds the model once at startup, so a missing key or endpoint stops
+the app straight away with a message naming the setting to fix, instead of
+failing on the first chat. "test" and keyless OpenAI-compatible servers
+(LLM__BASE_URL, e.g. Ollama) need no key and start fine.
 """
 
 from __future__ import annotations
@@ -45,9 +56,12 @@ from pydantic_ai.exceptions import UserError
 from pydantic_ai.models import Model, infer_model
 from pydantic_ai.providers import Provider, infer_provider, infer_provider_class
 
+from genai_template.llm.reliable_model import ReliableModel
 from genai_template.observability.logging import get_logger
 
 if TYPE_CHECKING:
+    from pydantic_ai.settings import ModelSettings
+
     from genai_template.settings import LLMSettings
 
 logger = get_logger(__name__)
@@ -158,7 +172,9 @@ def build_provider(
 def build_model(settings: LLMSettings) -> Model[Any]:
     """Build the pydantic-ai Model that all agents use, from the LLM__ settings.
 
-    Called once by the dependency container (containers.py, `llm_model`).
+    Called once by the dependency container (containers.py, `llm_model`),
+    at startup (see main.py). The model comes wrapped in a ReliableModel, see
+    _make_reliable().
 
     Args:
         settings: The LLM section of the settings (LLM__MODEL, LLM__API_KEY, ...).
@@ -178,7 +194,7 @@ def build_model(settings: LLMSettings) -> Model[Any]:
         # TestModel is pydantic-ai's built-in fake. It never uses the network,
         # and seed=0 makes it give the same answer every time.
         logger.info("LLM configured", model="test", note="offline fake model, no real AI")
-        return TestModel(seed=0)
+        return _make_reliable(TestModel(seed=0), settings)
 
     provider_name, sep, model_name = model_string.partition(":")
     if not sep or not provider_name or not model_name:
@@ -188,13 +204,20 @@ def build_model(settings: LLMSettings) -> Model[Any]:
         )
 
     def provider_factory(name: str) -> Provider[Any]:
-        return build_provider(
+        provider = build_provider(
             name,
             api_key=settings.api_key,
             base_url=settings.base_url,
             azure_endpoint=settings.azure_endpoint,
             azure_api_version=settings.azure_api_version,
         )
+        # The OpenAI, Azure, Anthropic and Groq client libraries quietly retry
+        # on their own (2 times by default). Turn that off so ReliableModel is
+        # the only place that retries, and LLM__MAX_RETRIES means what it says.
+        client = getattr(provider, "client", None)
+        if hasattr(client, "max_retries"):
+            client.max_retries = 0  # type: ignore[union-attr]
+        return provider
 
     try:
         model = infer_model(model_string, provider_factory=provider_factory)
@@ -210,4 +233,21 @@ def build_model(settings: LLMSettings) -> Model[Any]:
         model=model_name,
         base_url=settings.base_url or None,
     )
-    return model
+    return _make_reliable(model, settings)
+
+
+def _make_reliable(model: Model[Any], settings: LLMSettings) -> ReliableModel:
+    """Wrap the model with the timeout, retries and default settings from LLM__."""
+    defaults: ModelSettings = {
+        "temperature": settings.temperature,
+        "max_tokens": settings.max_tokens,
+        # Also tell the provider's client, so a stream that stops halfway
+        # times out too (ReliableModel only times the start of a stream).
+        "timeout": settings.timeout,
+    }
+    return ReliableModel(
+        model,
+        timeout=settings.timeout,
+        max_retries=settings.max_retries,
+        default_settings=defaults,
+    )

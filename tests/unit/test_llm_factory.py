@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import sys
+from typing import Any
 
 import pytest
 from pydantic_ai import Agent
@@ -20,6 +21,7 @@ from pydantic_ai.models.test import TestModel
 from pydantic_ai.providers.azure import AzureProvider
 
 from genai_template.llm.factory import ModelConfigError, build_model
+from genai_template.llm.reliable_model import ReliableModel
 from genai_template.rag.embedder import (
     FakeEmbeddingService,
     PydanticAIEmbeddingService,
@@ -28,10 +30,30 @@ from genai_template.rag.embedder import (
 from genai_template.settings import EmbeddingSettings, LLMSettings
 
 
+def build(settings: LLMSettings) -> Any:
+    """Build the model and return the provider model inside its ReliableModel wrapper."""
+    model = build_model(settings)
+    assert isinstance(model, ReliableModel)
+    return model.wrapped
+
+
+def test_model_gets_timeout_retries_and_settings_from_llm_settings() -> None:
+    settings = LLMSettings(
+        model="openai:gpt-4o", api_key="k", timeout=7, max_retries=1, temperature=0.5, max_tokens=99
+    )
+    model = build_model(settings)
+    assert isinstance(model, ReliableModel)
+    assert (model.timeout, model.max_retries) == (7, 1)
+    assert model.settings == {"temperature": 0.5, "max_tokens": 99, "timeout": 7}
+    # The OpenAI client's own hidden retries are off; ReliableModel retries instead.
+    assert model.wrapped.client.max_retries == 0  # type: ignore[attr-defined]
+
+
 async def test_test_model_answers_offline() -> None:
     """ "test" needs no key and answers without using the network."""
     model = build_model(LLMSettings(model="test"))
-    assert isinstance(model, TestModel)
+    assert isinstance(model, ReliableModel)
+    assert isinstance(model.wrapped, TestModel)
 
     result = await Agent(model).run("Hello?")
     assert isinstance(result.output, str)
@@ -63,7 +85,7 @@ def test_model_string_picks_the_right_provider(
     model_name: str,
 ) -> None:
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")  # Bedrock needs a region
-    model = build_model(LLMSettings(model=model_string, api_key="key"))
+    model = build(LLMSettings(model=model_string, api_key="key"))
     assert isinstance(model, model_class)
     assert model.system == system
     assert model.model_name == model_name
@@ -75,13 +97,13 @@ def test_model_string_picks_the_right_provider(
 )
 def test_google_key_goes_to_vertex_only_for_google_vertex(model_string: str, vertex: bool) -> None:
     """Both share GoogleProvider; a key must not switch a Vertex model to the Gemini API."""
-    model = build_model(LLMSettings(model=model_string, api_key="key"))
+    model = build(LLMSettings(model=model_string, api_key="key"))
     assert isinstance(model, GoogleModel)
     assert model.client._api_client.vertexai is vertex
 
 
 def test_openai_uses_the_real_openai_api_and_the_given_key() -> None:
-    model = build_model(LLMSettings(model="openai:gpt-4o", api_key="sk-test"))
+    model = build(LLMSettings(model="openai:gpt-4o", api_key="sk-test"))
     assert isinstance(model, OpenAIChatModel)
     assert model.base_url.startswith("https://api.openai.com")
     assert model.client.api_key == "sk-test"
@@ -89,7 +111,7 @@ def test_openai_uses_the_real_openai_api_and_the_given_key() -> None:
 
 def test_azure_uses_azure_provider_with_endpoint_and_api_version() -> None:
     """The part after "azure:" is the deployment; the API version is sent too."""
-    model = build_model(
+    model = build(
         LLMSettings(
             model="azure:my-gpt4o",
             api_key="azure-key",
@@ -120,7 +142,7 @@ def test_building_a_model_never_changes_os_environ(monkeypatch: pytest.MonkeyPat
 
 def test_base_url_points_openai_models_at_a_compatible_server() -> None:
     """e.g. Ollama: no key needed."""
-    model = build_model(LLMSettings(model="openai:llama3.2", base_url="http://localhost:11434/v1"))
+    model = build(LLMSettings(model="openai:llama3.2", base_url="http://localhost:11434/v1"))
     assert isinstance(model, OpenAIChatModel)
     assert model.base_url.startswith("http://localhost:11434/v1")
     assert model.model_name == "llama3.2"

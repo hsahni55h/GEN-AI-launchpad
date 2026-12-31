@@ -140,7 +140,9 @@ genai-starter-kit/
 │   │
 │   ├── llm/
 │   │   ├── factory.py            # build_model() — creates the right LLM from config
-│   │   └── retry.py              # Tenacity retry wrappers for LLM calls
+│   │   ├── reliable_model.py     # Timeout, retries and clear errors around the LLM
+│   │   ├── errors.py             # Turns LLM failures into API errors (502/504/429)
+│   │   └── retry.py              # Which errors to retry, and how (tenacity)
 │   │
 │   └── observability/
 │       ├── logging.py            # Structlog setup (JSON in prod, pretty in dev)
@@ -318,7 +320,7 @@ curl -X POST http://localhost:8000/api/v1/chat \
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/api/v1/health` | Basic liveness check (load balancer probe) |
-| `GET` | `/api/v1/ready` | Readiness check (verifies DB + Redis are reachable) |
+| `GET` | `/api/v1/ready` | Readiness check: DB, Redis and vector store; 503 names what failed |
 
 ---
 
