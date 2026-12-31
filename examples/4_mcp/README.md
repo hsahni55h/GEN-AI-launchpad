@@ -78,7 +78,7 @@ Claude itself is a real AI, so the search answer is real even though the
 server uses the no-keys settings of `make demo`. The tool result looks like:
 
 ```text
-Found 2 result(s) for: 'How many days of paid holiday?'
+Found 3 result(s) for: 'How many days of paid holiday?'
 
 [1] Score: 0.492
 Brightleaf Studios holiday policy.
@@ -88,6 +88,10 @@ Every employee gets 27 days of paid holiday a year, plus public holidays.
 
 [2] Score: 0.089
 Holiday requests go to your team lead at least two weeks in advance, through the HR portal.
+    Source: brightleaf_holiday_policy.txt
+
+[3] Score: 0.075
+Up to 5 unused days can be carried over to the next year. They must be used by 31 March.
     Source: brightleaf_holiday_policy.txt
 ```
 
