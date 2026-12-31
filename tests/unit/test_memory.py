@@ -717,23 +717,17 @@ class TestConversationManagerSummarize:
         )
         assert result is True
 
-        # Cache should now have summary + 5 recent messages
-        new_messages = await fake_cache.get_messages(conv_id)
-        assert new_messages is not None
-        assert new_messages[0]["role"] == SUMMARY_ROLE
-        assert new_messages[0]["content"] == "Summary of 15 messages."
-        assert len(new_messages) == 6  # 1 summary + 5 recent
+        # The cache was cleared; the next load is summary + 5 recent messages.
+        assert await fake_cache.get_messages(conv_id) is None
+        rows = await manager._load_rows(conv_id)
+        assert rows[0]["role"] == SUMMARY_ROLE
+        assert rows[0]["content"] == "Summary of 15 messages."
+        assert len(rows) == 6  # 1 summary + 5 recent
 
         # Nothing was deleted: the 15 old messages are still there, archived.
         everything = await fake_repo.get_messages(conv_id, limit=100, include_archived=True)
         assert len(everything) == 21
         assert sum(m.archived for m in everything) == 15
-
-        # Reloading from the database gives the same summary + recent view.
-        await fake_cache.invalidate(conv_id)
-        rows = await manager._load_rows(conv_id)
-        assert rows[0]["role"] == SUMMARY_ROLE
-        assert [r["content"] for r in rows[1:]] == [m["content"] for m in new_messages[1:]]
 
     @pytest.mark.asyncio
     async def test_counts_the_whole_conversation_not_just_the_limit(
@@ -762,6 +756,45 @@ class TestConversationManagerSummarize:
         assert result is True
         assert seen == [26]  # all 30 were counted, not only the newest 8
         assert await fake_repo.count_messages(conv_id) == 5  # summary + 4 recent
+
+    @pytest.mark.asyncio
+    async def test_summary_always_fits_in_a_small_history_limit(
+        self, fake_repo, fake_cache
+    ) -> None:  # type: ignore[no-untyped-def]
+        """With history_limit <= keep_last_n the summary is still loaded, and only once."""
+        from genai_template.memory.manager import ConversationManager
+
+        manager = ConversationManager(
+            conversation_repo=fake_repo,  # type: ignore[arg-type]
+            session_cache=fake_cache,  # type: ignore[arg-type]
+            history_limit=4,
+        )
+        conv_id = uuid.uuid4()
+        _seed(fake_repo, conv_id, _make_messages(12, content_per_msg="hi"))
+
+        async def fake_summarizer(msgs: list[dict]) -> str:
+            return "Summary"
+
+        assert await manager.summarize_if_needed(conv_id, summarizer=fake_summarizer)
+        rows = await manager._load_rows(conv_id)
+        assert rows[0]["role"] == SUMMARY_ROLE
+        assert len(rows) == 4  # summary + 3 recent
+        # Now within the limit, so a second call does nothing.
+        assert not await manager.summarize_if_needed(conv_id, summarizer=fake_summarizer)
+
+    @pytest.mark.asyncio
+    async def test_keep_last_n_zero_keeps_only_the_summary(self, manager, fake_repo) -> None:  # type: ignore[no-untyped-def]
+        conv_id = uuid.uuid4()
+        _seed(fake_repo, conv_id, _make_messages(20, content_per_msg="a" * 200))
+
+        async def fake_summarizer(msgs: list[dict]) -> str:
+            return "Summary"
+
+        assert await manager.summarize_if_needed(
+            conv_id, summarizer=fake_summarizer, threshold_tokens=100, keep_last_n=0
+        )
+        rows = await manager._load_rows(conv_id)
+        assert [(r["role"], r["content"]) for r in rows] == [(SUMMARY_ROLE, "Summary")]
 
     @pytest.mark.asyncio
     async def test_summariser_failure_does_not_crash(self, manager, fake_repo) -> None:  # type: ignore[no-untyped-def]

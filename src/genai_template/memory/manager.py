@@ -571,7 +571,8 @@ class ConversationManager:
            ones to summarizer() to get a short summary text.
         4. Mark the older messages archived and add the summary row (one
            transaction). Nothing is deleted.
-        5. Put [summary, *recent] in the Redis cache.
+        5. Clear the Redis cache, so the next load reads [summary, *recent]
+           from the database.
 
         Afterwards the model sees:
             [summary_message, msg41, msg42, ..., msg50]  ← summary + recent
@@ -596,6 +597,8 @@ class ConversationManager:
             keep_last_n: Number of recent messages to keep as they are.
                 The rest are summarised.
                 Default 10 (5 turns = 5 user + 5 assistant messages).
+                Lowered to history_limit - 1 if bigger, so the summary and
+                the kept messages always fit in the history window.
 
         Returns:
             True if summarisation was performed, False otherwise.
@@ -608,6 +611,10 @@ class ConversationManager:
                 conversation_id=str(conversation_id),
             )
             return False
+
+        # The summary plus the kept messages must fit in the history window,
+        # otherwise the summary itself would be cut off when loading.
+        keep_last_n = max(0, min(keep_last_n, self._history_limit - 1))
 
         # ── Step 1: Count the true length (not capped at the history limit) ──
         live_count = await self._repo.count_messages(conversation_id)
@@ -662,8 +669,11 @@ class ConversationManager:
 
         # ── Step 4: Archive the old messages and save the summary ────────────
         summary_message = make_summary_message(summary_text)
-        # Just before the first kept message, so the summary loads first.
-        summary_time = kept_rows[0].created_at - timedelta(microseconds=1)
+        # Just before the first kept message, so the summary loads first
+        # (or now, if no messages are kept).
+        summary_time = (
+            kept_rows[0].created_at - timedelta(microseconds=1) if kept_rows else datetime.now(UTC)
+        )
         await self._repo.archive_messages(
             conversation_id,
             [row.id for row in old_rows],
@@ -671,25 +681,18 @@ class ConversationManager:
             summary_time,
         )
 
-        # ── Step 5: Update the cache (best-effort, the database is the truth) ─
-        new_messages: list[MessageDict] = [summary_message, *to_keep]
-        try:
-            await self._cache.set_messages(conversation_id, new_messages)
-        except Exception as exc:
-            logger.warning(
-                "Redis cache update failed after summarisation",
-                conversation_id=str(conversation_id),
-                error=str(exc),
-            )
-            await self._invalidate_cache_quietly(conversation_id)
+        # ── Step 5: Clear the cache; the next load reads summary + recent ────
+        # Not rebuilt from `messages`: a turn saved while the summariser was
+        # running would be missing from that list.
+        await self._invalidate_cache_quietly(conversation_id)
 
         logger.info(
             "Summarisation complete",
             conversation_id=str(conversation_id),
             archived_count=len(old_rows),
-            live_message_count=len(new_messages),
+            live_message_count=len(to_keep) + 1,
             tokens_before=total_tokens,
-            tokens_after=estimate_messages_tokens(new_messages),
+            tokens_after=estimate_messages_tokens([summary_message, *to_keep]),
         )
 
         return True
