@@ -98,6 +98,9 @@ with the placeholder `a`. To give it a real AI, add an `"env"` block next to
 (or `"LLM__MODEL": "openai:llama3.2", "LLM__BASE_URL": "http://localhost:11434/v1"`
 for a local Ollama). Values you set there win over the launcher's demo
 settings.
+With a real AI, `chat` answers from the same documents, for example
+"Brightleaf employees receive 27 days of paid holiday per year, in addition
+to public holidays." (`openai:gpt-4.1-mini`).
 
 ## Other MCP apps
 

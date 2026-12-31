@@ -16,7 +16,7 @@ from pathlib import Path
 
 import structlog
 from math_agent import create_math_agent
-from pydantic_ai.messages import ToolCallPart, ToolReturnPart
+from pydantic_ai.messages import ToolReturnPart
 
 from genai_template.agents.base import AgentDeps
 from genai_template.agents.orchestrator import AgentOrchestrator, create_router_agent
@@ -57,10 +57,9 @@ async def main() -> None:
     print(f"You:  {question}")
     for message in result.all_messages():
         for part in message.parts:
-            if isinstance(part, ToolCallPart) and part.tool_name == "calculate":
-                print(f"Tool: calculate({part.args_as_dict().get('expression')!r})")
-            elif isinstance(part, ToolReturnPart) and part.tool_name == "calculate":
-                print(f"   -> {part.content}")
+            # Each result repeats its expression, e.g. "86.40 * 0.10 = 8.64".
+            if isinstance(part, ToolReturnPart) and part.tool_name == "calculate":
+                print(f"Tool: calculate -> {part.content}")
     print(f"Math: {result.output.to_text()}\n")
 
     print("== 2. Put it in a team: a router picks the agent ==")

@@ -27,8 +27,7 @@ With the fake AI you'll see:
 ```text
 == 1. Ask the math helper directly ==
 You:  We spent 86.40 on dinner. What is each share if 3 people split it with a 10% tip?
-Tool: calculate('a')
-   -> Could not calculate 'a': only numbers and + - * / % ** ( ) are allowed
+Tool: calculate -> Could not calculate 'a': only numbers and + - * / % ** ( ) are allowed
 Math: a
 
 == 2. Put it in a team: a router picks the agent ==
@@ -38,10 +37,20 @@ math: a
 ```
 
 The fake AI calls every tool once with placeholder text (`a`), so you can see
-the tool being called and its reply. With a real AI, the agent writes a real
-sum such as `86.40 * 1.10 / 3`, the tool answers `86.40 * 1.10 / 3 = 31.68`,
-and the reply is "Each person pays 31.68.". The router then picks `math`
-because of its description, not because it is first.
+the tool being called and its reply. With a real AI (this is a real run with
+`openai:gpt-4.1-mini`; the exact steps can differ each run), the agent works
+it out with the tool and the router picks `math` because of its description,
+not because it is first:
+
+```text
+Tool: calculate -> 86.40 * 0.10 = 8.64
+Tool: calculate -> 86.40 + (86.40 * 0.10) = 95.04
+Tool: calculate -> (86.40 + (86.40 * 0.10)) / 3 = 31.68
+Math: Each share is $31.68. ((86.40 + 86.40 * 0.10) / 3 = 31.68)
+...
+Router: send to 'math' because: The user is asking for a percentage calculation, ...
+math: 15% of 80 is 12 (0.15 * 80 = 12)
+```
 
 ```bash
 LLM__MODEL=openai:gpt-4o-mini LLM__API_KEY=sk-... uv run python examples/5_build_your_own_agent/run.py

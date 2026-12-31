@@ -57,8 +57,8 @@ each run.
 For the off-topic question, the agent's instructions
 ([qa_agent.yaml](../../prompts/system/qa_agent.yaml)) tell it to search the
 knowledge base and, if it finds nothing, "say so honestly". They do not forbid
-general knowledge, so many models will still answer "Canberra", with no
-sources. If your app must only answer from your documents, add a line such as
+general knowledge, so many models still answer "Canberra", with no sources
+(`openai:gpt-4.1-mini` did in our test). If your app must only answer from your documents, add a line such as
 "Only answer from the knowledge base; otherwise say you don't know" to that
 file.
 
