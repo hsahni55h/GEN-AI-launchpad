@@ -217,7 +217,10 @@ async def test_stream_failure_sends_error_event_and_saves_nothing(
     events = _sse_events(response.text)
     name, data = events[-1]
     assert name == "error"
-    assert json.loads(data) == {"detail": "The answer could not be generated."}
+    assert json.loads(data) == {
+        "error_code": "INTERNAL_ERROR",
+        "detail": "The answer could not be generated.",
+    }
     assert "connection lost" not in response.text
     assert not any(name == "done" for name, _ in events)
     assert await _sessions(async_client) == []
