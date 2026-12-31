@@ -21,7 +21,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sse_starlette.sse import EventSourceResponse
 
 from genai_template.agents.orchestrator import IntentClassification
@@ -37,6 +37,10 @@ router = APIRouter(prefix="/chat", tags=["chat"])
 # ─── Request / Response Models ───────────────────────────────────────────────
 class ChatRequest(BaseModel):
     """Request body for all chat endpoints."""
+
+    # Unknown fields are an error (422), so a typo such as "session_id"
+    # instead of "conversation_id" is reported instead of silently ignored.
+    model_config = ConfigDict(extra="forbid")
 
     conversation_id: uuid.UUID | None = Field(
         default=None, description="Existing conversation ID, or None to start a new one"
@@ -58,6 +62,10 @@ class OrchestrateRequest(BaseModel):
     Extends ChatRequest with an optional fallback_agent field so callers can
     control what happens when the router returns an unknown intent.
     """
+
+    # Unknown fields are an error (422), so a typo such as "session_id"
+    # instead of "conversation_id" is reported instead of silently ignored.
+    model_config = ConfigDict(extra="forbid")
 
     conversation_id: uuid.UUID | None = Field(
         default=None, description="Existing conversation ID, or None to start a new one"
@@ -93,6 +101,10 @@ class FanOutRequest(BaseModel):
 
     Specify which agents should receive the message in parallel.
     """
+
+    # Unknown fields are an error (422), so a typo such as "session_id"
+    # instead of "conversation_id" is reported instead of silently ignored.
+    model_config = ConfigDict(extra="forbid")
 
     conversation_id: uuid.UUID | None = Field(
         default=None, description="Existing conversation ID, or None to start a new one"

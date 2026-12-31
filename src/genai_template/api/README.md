@@ -113,7 +113,7 @@ without exception. Structurally, it looks like this:
 ```python
 async def dispatch(self, request, call_next):
     # ... anything here runs BEFORE the route ...
-    response = await call_next(request)   # this line IS the route running
+    response = await call_next(request)  # this line IS the route running
     # ... anything here runs AFTER the route ...
     return response
 ```

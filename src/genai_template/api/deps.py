@@ -33,7 +33,7 @@ async def get_request_id(
     """
     existing_id = getattr(request.state, "request_id", None)
     if existing_id:
-        return existing_id
+        return str(existing_id)
     request_id = x_request_id or str(uuid.uuid4())
     request.state.request_id = request_id
     return request_id

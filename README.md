@@ -1,5 +1,7 @@
 # GenAI Application Starter Kit
 
+[![CI](https://github.com/hsahni55h/GEN-AI-launchpad/actions/workflows/ci.yml/badge.svg)](https://github.com/hsahni55h/GEN-AI-launchpad/actions/workflows/ci.yml)
+
 A **production-ready Python backend template** for building GenAI applications. Fork it, replace the example domain logic, and ship. No UI — pure backend.
 
 **What you get out of the box:**
@@ -91,7 +93,7 @@ genai-starter-kit/
 │   │       ├── chat.py           # POST /chat, /chat/stream, /chat/orchestrate, /chat/fan-out
 │   │       ├── ingest.py         # POST /ingest, DELETE /ingest/{source}
 │   │       ├── sessions.py       # GET /sessions, DELETE /sessions/{id}
-│   │       └── health.py         # GET /health, /health/ready
+│   │       └── health.py         # GET /api/v1/health, /api/v1/ready
 │   │
 │   ├── agents/
 │   │   ├── base.py               # AgentDeps — shared dependency dataclass
@@ -265,14 +267,19 @@ View LLM traces at **http://localhost:6006** (set `PHOENIX__ENABLED=true` in `.e
 ```bash
 curl -X POST http://localhost:8000/api/v1/chat \
   -H "Content-Type: application/json" \
-  -d '{"message": "What is the refund policy?", "session_id": "user-123"}'
+  -d '{"message": "What is the refund policy?"}'
 ```
+
+The reply has a `conversation_id`. Send it back with the next message to
+continue the same conversation:
+`{"message": "And for sale items?", "conversation_id": "<id from the reply>"}`.
+Unknown fields are rejected with a 422, so a typo can't be silently ignored.
 
 **Example — orchestrated (router picks the right agent):**
 ```bash
 curl -X POST http://localhost:8000/api/v1/chat/orchestrate \
   -H "Content-Type: application/json" \
-  -d '{"message": "I need help with my invoice", "session_id": "user-123"}'
+  -d '{"message": "I need help with my invoice", "fallback_agent": "qa"}'
 ```
 
 ### RAG — Ingest Documents
@@ -303,15 +310,17 @@ curl -X POST http://localhost:8000/api/v1/chat \
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `GET` | `/api/v1/sessions` | List active sessions |
+| `GET` | `/api/v1/sessions` | List your conversations, newest first (`?limit=20&offset=0`) |
+| `GET` | `/api/v1/sessions/{id}` | One conversation |
+| `GET` | `/api/v1/sessions/{id}/messages` | Its messages, oldest first |
 | `DELETE` | `/api/v1/sessions/{id}` | Delete a session and its history |
 
 ### Health
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `GET` | `/health` | Basic liveness check (load balancer probe) |
-| `GET` | `/health/ready` | Readiness check (verifies DB + Redis are reachable) |
+| `GET` | `/api/v1/health` | Basic liveness check (load balancer probe) |
+| `GET` | `/api/v1/ready` | Readiness check (verifies DB + Redis are reachable) |
 
 ---
 
@@ -419,11 +428,13 @@ Prompts support Jinja2 templating. Increment `version` when making changes — t
 from pydantic_ai import RunContext
 from genai_template.agents.base import AgentDeps
 
+
 async def get_invoice(ctx: RunContext[AgentDeps], invoice_id: str) -> dict:
     """Retrieve invoice details by ID. The docstring is the tool description shown to the LLM."""
     # Use ctx.deps to access vector_store, conversation_manager, etc.
     result = await ctx.deps.vector_store.search(f"invoice {invoice_id}", top_k=1)
     return {"invoice_id": invoice_id, "details": result}
+
 
 # Register on your agent:
 agent.tool(get_invoice)
@@ -434,7 +445,9 @@ agent.tool(get_invoice)
 1. Implement the `VectorStore` protocol from `src/genai_template/vectorstore/base.py`:
 ```python
 class YourVectorStore:
-    async def search(self, query: str, top_k: int = 5, filters: dict | None = None) -> list[SearchResult]: ...
+    async def search(
+        self, query: str, top_k: int = 5, filters: dict | None = None
+    ) -> list[SearchResult]: ...
     async def upsert(self, documents: list[dict]) -> list[str]: ...
     async def delete(self, ids: list[str]) -> None: ...
     async def count(self) -> int: ...
@@ -647,6 +660,7 @@ uv run pytest tests/unit/test_qa_agent.py -v
 ```python
 from pydantic_ai.models.test import TestModel
 
+
 def test_agent_returns_structured_output():
     agent = create_qa_agent(model=TestModel())
     result = agent.run_sync("What is the policy?", deps=fake_deps)
@@ -710,8 +724,15 @@ make help          # Show all commands
 # Build
 docker build -t genai-template .
 
-# Run
+# Create the database tables, then run
+docker run --rm --env-file .env genai-template alembic upgrade head
 docker run -p 8000:8000 --env-file .env genai-template
+```
+
+Or run the API with Postgres and Redis in one go (migrations run on start):
+
+```bash
+docker compose --profile full up -d --build
 ```
 
 ### Infrastructure Requirements
@@ -739,4 +760,4 @@ Tune `DATABASE__POOL_SIZE` and `DATABASE__MAX_OVERFLOW` to match your worker cou
 
 ## License
 
-MIT
+MIT. See [LICENSE](LICENSE).

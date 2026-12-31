@@ -172,7 +172,7 @@ Rules:
 You must always return a valid classification — never refuse to route.
 """
 
-    router_agent: Agent[None, IntentClassification] = Agent(  # type: ignore[call-overload]
+    router_agent: Agent[None, IntentClassification] = Agent(
         model,
         output_type=IntentClassification,
         system_prompt=system_prompt,
@@ -296,7 +296,7 @@ class AgentOrchestrator:
         agent_result = await target_agent.run(
             message,
             deps=deps,
-            message_history=message_history or [],  # type: ignore[arg-type]
+            message_history=message_history or [],
         )
 
         logger.info(
@@ -369,7 +369,7 @@ class AgentOrchestrator:
             result = await agent.run(
                 message,
                 deps=deps,
-                message_history=message_history or [],  # type: ignore[arg-type]
+                message_history=message_history or [],
             )
             return name, result.output
 
@@ -382,7 +382,7 @@ class AgentOrchestrator:
         errors: dict[str, str] = {}
 
         for name, raw in zip(agent_names, raw_results, strict=True):
-            if isinstance(raw, Exception):
+            if isinstance(raw, BaseException):
                 errors[name] = str(raw)
                 logger.error("Fan-out agent failed", agent=name, error=str(raw))
             else:

@@ -1,10 +1,20 @@
-"""Session/conversation management endpoints."""
+"""Session (conversation) endpoints: list, read and delete your conversations.
+
+A "session" here is one conversation with the assistant. Every endpoint only
+works on the caller's own conversations; someone else's conversation looks
+exactly like one that does not exist (404).
+
+    GET    /sessions                    your conversations, newest first
+    GET    /sessions/{id}               one conversation
+    GET    /sessions/{id}/messages      its messages, oldest first
+    DELETE /sessions/{id}               delete it and its messages
+"""
 
 from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from genai_template.api.deps import CurrentUser, User
@@ -56,7 +66,34 @@ async def _get_owned_conversation(
     return conversation
 
 
+def _to_response(conversation: Conversation) -> SessionResponse:
+    """Turn a database Conversation into the API's SessionResponse."""
+    return SessionResponse(
+        id=conversation.id,
+        user_id=conversation.user_id,
+        title=conversation.title,
+        created_at=str(conversation.created_at),
+        updated_at=str(conversation.updated_at),
+    )
+
+
 # ─── Endpoints ───────────────────────────────────────────────────────────────
+@router.get("", response_model=list[SessionResponse])
+async def list_sessions(
+    user: CurrentUser,
+    limit: int = Query(default=20, ge=1, le=100, description="How many to return"),
+    offset: int = Query(default=0, ge=0, description="How many to skip, for paging"),
+    repo: ConversationRepo = Depends(get_conversation_repo),
+) -> list[SessionResponse]:
+    """List the caller's own conversations, most recently updated first.
+
+    Page through them with limit and offset, e.g. ?limit=20&offset=20 for
+    the second page. Messages are not included; get them per conversation.
+    """
+    conversations = await repo.get_conversations_for_user(user.id, limit=limit, offset=offset)
+    return [_to_response(c) for c in conversations]
+
+
 @router.get("/{session_id}", response_model=SessionResponse)
 async def get_session(
     session_id: uuid.UUID,
@@ -65,13 +102,7 @@ async def get_session(
 ) -> SessionResponse:
     """Get a conversation session by ID."""
     conversation = await _get_owned_conversation(repo, session_id, user)
-    return SessionResponse(
-        id=conversation.id,
-        user_id=conversation.user_id,
-        title=conversation.title,
-        created_at=str(conversation.created_at),
-        updated_at=str(conversation.updated_at),
-    )
+    return _to_response(conversation)
 
 
 @router.delete("/{session_id}", status_code=204)

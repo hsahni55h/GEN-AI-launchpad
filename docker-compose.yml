@@ -1,6 +1,11 @@
-# Local development infrastructure.
-# Run: docker compose up -d
-# This starts Postgres, Redis, and Phoenix for local development.
+# Local services for development.
+#
+#   docker compose up -d                  # Postgres, Redis and Phoenix only
+#   docker compose --profile full up -d   # the same, plus the API on :8000
+#
+# Run the API on your laptop against these services by putting
+# DATABASE_URL=postgresql+asyncpg://genai:genai@localhost:5432/genai_template
+# and REDIS_URL=redis://localhost:6379/0 in your .env.
 
 services:
   postgres:
@@ -31,33 +36,47 @@ services:
       timeout: 3s
       retries: 5
 
+  # Tracing UI. Optional: the API does not wait for it, and tracing is off
+  # unless PHOENIX__ENABLED=true. Pinned so an upstream release can't break you.
   phoenix:
-    image: arizephoenix/phoenix:latest
+    image: arizephoenix/phoenix:version-23.5.0
     ports:
-      - "6006:6006"      # UI
-      - "4317:4317"      # OTLP gRPC
+      - "6006:6006"  # UI, and OTLP over HTTP at /v1/traces (what this app uses)
+      - "4317:4317"  # OTLP over gRPC, for other tools that send traces with gRPC
     environment:
-      - PHOENIX_WORKING_DIR=/data
+      PHOENIX_WORKING_DIR: /data
     volumes:
       - phoenix_data:/data
+    # The image has no shell or wget, so the check uses its own Python.
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:6006"]
+      test: ["CMD", "/usr/bin/python3.13", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:6006', timeout=4)"]
       interval: 10s
       timeout: 5s
-      retries: 3
+      retries: 5
 
   app:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    profiles: [full]  # Only started with `docker compose --profile full up`
+    build: .
     ports:
       - "8000:8000"
+    # Your .env is optional. Without one, the defaults below give a working
+    # demo (fake LLM, dev login), like `make demo`.
+    env_file:
+      - path: .env
+        required: false
     environment:
-      - ENV=dev
-      - DATABASE_URL=postgresql+asyncpg://genai:genai@postgres:5432/genai_template
-      - REDIS_URL=redis://redis:6379/0
-      - PHOENIX_COLLECTOR_ENDPOINT=http://phoenix:6006/v1/traces
-      - PHOENIX__ENABLED=true
+      # ${NAME:-default} takes NAME from your shell or .env, else the default.
+      ENV: ${ENV:-dev}
+      AUTH__MODE: ${AUTH__MODE:-dev}
+      LLM__PROVIDER: ${LLM__PROVIDER:-test}
+      PHOENIX__ENABLED: ${PHOENIX__ENABLED:-false}
+      # Always point at the services in this file. These use the long names
+      # because they win over the short ones (DATABASE_URL, ...) in your .env.
+      DATABASE__URL: postgresql+asyncpg://genai:genai@postgres:5432/genai_template
+      REDIS__URL: redis://redis:6379/0
+      PHOENIX__COLLECTOR_ENDPOINT: http://phoenix:6006/v1/traces
+    # Create or update the database tables, then start the API.
+    command: ["sh", "-c", "alembic upgrade head && exec gunicorn 'genai_template.main:create_app()' --worker-class uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000 --access-logfile - --error-logfile -"]
     volumes:
       - ./prompts:/app/prompts:ro
     depends_on:
@@ -65,10 +84,6 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      phoenix:
-        condition: service_healthy
-    profiles:
-      - full  # Only start app when `docker compose --profile full up` is used
 
 volumes:
   postgres_data:

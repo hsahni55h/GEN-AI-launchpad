@@ -1,6 +1,10 @@
+# Checks that run on every `git commit`. Set up once with:
+#   uv run pre-commit install
+# Run them on all files with `make pre-commit`.
+# Keep the ruff rev equal to the ruff version in uv.lock so the hook and CI agree.
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v5.0.0
+    rev: v6.0.0
     hooks:
       - id: trailing-whitespace
       - id: end-of-file-fixer
@@ -10,11 +14,18 @@ repos:
       - id: check-toml
       - id: check-yaml
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.15.13
+    rev: v0.17.8
     hooks:
-      - id: ruff
+      - id: ruff-check
         args: ["--fix"]
       - id: ruff-format
-  # mypy hook intentionally deferred — 29 pre-existing type errors need
-  # triage first. Re-add once that backlog is cleared. See the earlier
-  # `make pre-commit` output for the full list.
+  # mypy runs from the project's own environment, so it sees every installed
+  # package and uses the settings in pyproject.toml.
+  - repo: local
+    hooks:
+      - id: mypy
+        name: mypy
+        entry: uv run mypy src
+        language: system
+        types: [python]
+        pass_filenames: false

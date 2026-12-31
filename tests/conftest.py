@@ -4,21 +4,27 @@ The key testing strategy:
 - LLM model is overridden with pydantic_ai TestModel (deterministic, no API calls)
 - Vector store is an in-memory fake
 - Redis is fakeredis
-- Database uses SQLite async (aiosqlite) for isolation
+- Database is a migrated SQLite file in a temp folder, one per test
 - Your own .env file is ignored, so every run starts from the code defaults
 """
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
 
 from genai_template.settings import Settings
 from genai_template.vectorstore.base import SearchResult
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 # Tests must not depend on a developer's own .env file, so switch it off for the
 # whole test run. Tests that check .env loading pass their own file instead.
@@ -78,14 +84,29 @@ def fake_vector_store() -> FakeVectorStore:
 
 
 @pytest.fixture
-async def async_client() -> AsyncIterator[AsyncClient]:
-    """Create an async test client for the FastAPI app.
+async def migrated_database_url(tmp_path: Path) -> str:
+    """A fresh SQLite database file in a temp folder, with all tables created.
 
-    The app gets its own test settings: dev mode, a local SQLite database
-    and tracing switched off.
+    The tables are made by the real Alembic migrations (like `make migrate`),
+    so tests run against the same schema a real deployment gets. Each test
+    gets its own file, and pytest deletes the temp folder afterwards.
+    """
+    database_url = f"sqlite+aiosqlite:///{tmp_path / 'test.db'}"
+    config = Config(str(PROJECT_ROOT / "alembic.ini"))
+    config.set_main_option("sqlalchemy.url", database_url)
+    await asyncio.to_thread(command.upgrade, config, "head")
+    return database_url
+
+
+@pytest.fixture
+async def async_client(migrated_database_url: str) -> AsyncIterator[AsyncClient]:
+    """An HTTP client for the FastAPI app, with nothing external needed.
+
+    The app runs in dev mode (every request is "dev-user") with the fake test
+    LLM, the in-memory Redis stand-in, a migrated temp SQLite database and
+    tracing off. Requests go straight to the app, no network involved.
     """
     from genai_template.main import create_app
-    from genai_template.settings import Settings
 
     # Build test settings directly and hand them to the app. get_settings()
     # is cached (and may already have been built when main.py was imported),
@@ -93,7 +114,10 @@ async def async_client() -> AsyncIterator[AsyncClient]:
     test_settings = Settings.model_validate(
         {
             "ENV": "dev",
-            "database": {"url": "sqlite+aiosqlite:///test.db"},
+            "auth": {"mode": "dev"},
+            "llm": {"provider": "test"},
+            "database": {"url": migrated_database_url},
+            "redis": {"url": "memory://"},
             "phoenix": {"enabled": False},
         }
     )
@@ -102,8 +126,5 @@ async def async_client() -> AsyncIterator[AsyncClient]:
     transport = ASGITransport(app=app)  # type: ignore[arg-type]
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
-
-    # Cleanup test DB
-    import pathlib
-
-    pathlib.Path("test.db").unlink(missing_ok=True)
+    # The test client doesn't run the app's shutdown step, so close the database here.
+    await app.state.container.db_engine().dispose()

@@ -1,6 +1,8 @@
-"""Security tests for the MCP server (#35).
+"""Tests for the MCP server.
 
-Covers three things:
+Covers:
+- the server builds and lists its tools and resources (bug 6);
+- search_knowledge_base uses the app's configured vector store;
 - conversation:// only returns conversations owned by the server's user;
 - tool and resource errors never send internal details to the client;
 - the HTTP transport (which has no login yet) refuses to start outside dev/test.
@@ -92,16 +94,6 @@ class _FakeEngine:
 
 def _build_server(monkeypatch: pytest.MonkeyPatch, server_user_id: str) -> Any:
     """Build the real FastMCP server with fake storage and the given server user."""
-    from mcp.server.fastmcp import FastMCP
-
-    def fastmcp_without_version(name: str, **kwargs: Any) -> FastMCP:
-        # _create_mcp_server() passes version=, which this mcp release rejects.
-        # That is bug #6, fixed in a later phase; drop it here so we can test
-        # the security behaviour on its own.
-        kwargs.pop("version", None)
-        return FastMCP(name, **kwargs)
-
-    monkeypatch.setattr("mcp.server.fastmcp.FastMCP", fastmcp_without_version)
     settings = Settings(ENV="test", mcp={"server_user_id": server_user_id})
     monkeypatch.setattr(mcp_server, "get_settings", lambda: settings)
     monkeypatch.setattr(
@@ -151,17 +143,61 @@ async def test_resource_error_is_generic(monkeypatch: pytest.MonkeyPatch) -> Non
 async def test_tool_error_is_generic(monkeypatch: pytest.MonkeyPatch) -> None:
     server = _build_server(monkeypatch, "alice")
 
-    class BrokenStore:
-        def __init__(self, *args: Any, **kwargs: Any) -> None:
-            raise RuntimeError("search.internal api-key=abc123 refused")
+    async def broken_search(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("search.internal api-key=abc123 refused")
 
-    monkeypatch.setattr("genai_template.vectorstore.azure_search.AzureAISearchStore", BrokenStore)
+    monkeypatch.setattr(
+        "genai_template.vectorstore.in_memory.InMemoryVectorStore.search", broken_search
+    )
     result = await server.call_tool("search_knowledge_base", {"query": "hello"})
     text = str(result)
 
     assert mcp_server.GENERIC_ERROR_MESSAGE in text
     assert "abc123" not in text
     assert "search.internal" not in text
+
+
+# ─── Building the server (bug 6) ─────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_server_builds_and_lists_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    server = _build_server(monkeypatch, "alice")
+
+    tool_names = {tool.name for tool in await server.list_tools()}
+    templates = {t.uriTemplate for t in await server.list_resource_templates()}
+
+    assert tool_names == {"chat", "search_knowledge_base"}
+    assert "conversation://{conversation_id}" in templates
+
+
+def test_http_host_and_port_are_set_on_the_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = Settings(ENV="test")
+    monkeypatch.setattr(mcp_server, "get_settings", lambda: settings)
+
+    server = mcp_server._create_mcp_server(host="127.0.0.1", port=9123)
+
+    assert server.settings.host == "127.0.0.1"
+    assert server.settings.port == 9123
+
+
+@pytest.mark.asyncio
+async def test_search_uses_the_configured_vector_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+
+    async def fake_search(self: Any, query: str, top_k: int = 5, **kwargs: Any) -> list[Any]:
+        seen.append(query)
+        return []
+
+    monkeypatch.setattr(
+        "genai_template.vectorstore.in_memory.InMemoryVectorStore.search", fake_search
+    )
+    server = _build_server(monkeypatch, "alice")
+
+    result = await server.call_tool("search_knowledge_base", {"query": "refund policy"})
+
+    assert seen == ["refund policy"]
+    assert "No relevant documents" in str(result)
 
 
 # ─── HTTP transport ──────────────────────────────────────────────────────────

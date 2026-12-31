@@ -134,7 +134,9 @@ class SessionCache:
             logger.debug("Cache miss", conversation_id=str(conversation_id))
             return None
 
-        raw_messages: list[bytes] = await self._redis.lrange(key, 0, -1)
+        # redis-py types each command as "maybe awaitable", which mypy rejects
+        # on await. The "type: ignore[misc]" comments below only silence that.
+        raw_messages: list[bytes] = await self._redis.lrange(key, 0, -1)  # type: ignore[misc]
         messages: list[MessageDict] = [json.loads(raw) for raw in raw_messages]
 
         logger.debug(
@@ -188,12 +190,12 @@ class SessionCache:
 
         # RPUSH: append to the right end of the list.
         # If the key doesn't exist, Redis creates it automatically.
-        await self._redis.rpush(key, serialised)
+        await self._redis.rpush(key, serialised)  # type: ignore[misc]
 
         # LTRIM: keep only the last max_messages elements.
         # Once the list is at capacity (max_messages), each new RPUSH is
         # followed by a LTRIM that removes exactly the oldest element — O(1).
-        await self._redis.ltrim(key, -self._max_messages, -1)
+        await self._redis.ltrim(key, -self._max_messages, -1)  # type: ignore[misc]
 
         # EXPIRE: refresh the TTL so active sessions never expire mid-use.
         await self._redis.expire(key, self._ttl)
@@ -264,4 +266,5 @@ class SessionCache:
         Returns 0 if the conversation is not cached.
         Useful for monitoring and deciding when to trigger summarization.
         """
-        return await self._redis.llen(self._key(conversation_id))
+        length: int = await self._redis.llen(self._key(conversation_id))  # type: ignore[misc]
+        return length

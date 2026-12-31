@@ -111,7 +111,6 @@ class MCPSettings(BaseModel):
             will have access to.  Each entry is an MCPServerConfig.
         server_name: The name this app advertises when running as an MCP
             server (used by Claude Desktop and other clients).
-        server_version: Version string advertised by the MCP server.
         server_transport: How to run the built-in MCP server.
             - "stdio": Default. For Claude Desktop integration.
             - "http": Exposes an HTTP endpoint. It has no login yet, so it is
@@ -138,10 +137,6 @@ class MCPSettings(BaseModel):
     server_name: str = Field(
         default="genai-template",
         description="Name this app advertises when acting as an MCP server",
-    )
-    server_version: str = Field(
-        default="0.1.0",
-        description="Version string advertised by the built-in MCP server",
     )
     server_transport: Literal["stdio", "http"] = Field(
         default="stdio",

@@ -46,7 +46,7 @@ from __future__ import annotations
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from genai_template.api.deps import CurrentUser, RequestId
 from genai_template.containers import ApplicationContainer
@@ -62,6 +62,10 @@ MAX_METADATA_KEYS = 50
 # ─── Request / Response Models ───────────────────────────────────────────────
 class IngestTextRequest(BaseModel):
     """Request body for POST /ingest."""
+
+    # Unknown fields are an error (422), so a typo such as "session_id"
+    # instead of "conversation_id" is reported instead of silently ignored.
+    model_config = ConfigDict(extra="forbid")
 
     text: str = Field(
         min_length=1,

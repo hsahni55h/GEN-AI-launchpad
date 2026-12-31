@@ -11,11 +11,10 @@ QUICK START
         pip install 'genai-template[mcp]'
         # or: uv add mcp
 
-2.  Set required environment variables (same ones your FastAPI app needs):
-        export LLM__PROVIDER=openai
-        export LLM__OPENAI_API_KEY=sk-...
-        export VECTOR_STORE__AZURE_SEARCH_ENDPOINT=https://...
-        export VECTOR_STORE__AZURE_SEARCH_API_KEY=...
+2.  Set environment variables (the same ones your FastAPI app uses, also
+    read from .env):
+        export LLM__PROVIDER=openai          # or "test" for a fake offline model
+        export OPENAI_API_KEY=sk-...
 
 3.  Run the server (stdio — for Claude Desktop):
         python -m genai_template.mcp.server
@@ -35,9 +34,7 @@ Add this to your claude_desktop_config.json:
           "args": ["-m", "genai_template.mcp.server"],
           "env": {
             "LLM__PROVIDER": "openai",
-            "LLM__OPENAI_API_KEY": "sk-...",
-            "VECTOR_STORE__AZURE_SEARCH_ENDPOINT": "https://...",
-            "VECTOR_STORE__AZURE_SEARCH_API_KEY": "..."
+            "OPENAI_API_KEY": "sk-..."
           }
         }
       }
@@ -75,7 +72,7 @@ HOW TO ADD MORE TOOLS
 Use the @mcp.tool() decorator.  The function's docstring becomes the tool
 description that clients (and LLMs) see.
 
-    @mcp.tool()
+    @mcp.tool()  # type: ignore[untyped-decorator]
     async def my_new_tool(param: str) -> str:
         \"\"\"One-sentence description of what this tool does.\"\"\"
         # Implementation here
@@ -90,9 +87,12 @@ DESIGN NOTES
   through the MCP server itself).  If you need multi-turn memory, use the
   conversation_id parameter and retrieve history via the resource endpoint.
 
-- The server builds its own LLM model and vector store from environment
-  variables using the same Settings class as the FastAPI app.  It does NOT
-  need Postgres or Redis running — it is a lightweight, standalone process.
+- The server reads the same settings as the FastAPI app. The `chat` tool
+  builds its own model from them; `search_knowledge_base` uses the document
+  store from the app's container (VECTOR_STORE__PROVIDER). The server is a
+  separate process, so with the default in_memory store it does not see
+  documents ingested through the REST API; use a shared store for that.
+  Only the conversation:// resource needs the database.
 
 - Secrets must be passed as environment variables — never hardcoded here or
   in claude_desktop_config.json (except in the `env` block, which is stored
@@ -102,10 +102,11 @@ DESIGN NOTES
 from __future__ import annotations
 
 import argparse
+import sys
 import uuid
 from typing import TYPE_CHECKING, Any
 
-from genai_template.observability.logging import get_logger
+from genai_template.observability.logging import get_logger, setup_logging
 from genai_template.settings import DEV_MODE_ALLOWED_ENVS, get_settings
 
 if TYPE_CHECKING:
@@ -159,11 +160,17 @@ async def read_owned_conversation(
 
 
 # ─── Server setup ────────────────────────────────────────────────────────────
-def _create_mcp_server() -> Any:
+def _create_mcp_server(host: str | None = None, port: int | None = None) -> Any:
     """Build and return a configured FastMCP server instance.
 
     Separated from main() so the server object can be imported and tested
     without actually running it.
+
+    Args:
+        host: Address for the HTTP transport. Defaults to MCP__SERVER_HOST.
+        port: Port for the HTTP transport. Defaults to MCP__SERVER_PORT.
+            FastMCP takes these when it is built, not when it is run.
+            stdio ignores both.
 
     Returns:
         A FastMCP server with tools and resources registered.
@@ -179,14 +186,25 @@ def _create_mcp_server() -> Any:
             "Install it with: pip install 'genai-template[mcp]' or uv add mcp"
         ) from exc
 
+    from dependency_injector import providers
+
+    from genai_template.containers import ApplicationContainer
+
     settings = get_settings()
     mcp = FastMCP(
         settings.mcp.server_name,
-        version=settings.mcp.server_version,
+        host=host or settings.mcp.server_host,
+        port=port or settings.mcp.server_port,
     )
 
+    # The same container the FastAPI app uses, so the tools get the same
+    # configured parts (for example the vector store). Nothing is built until
+    # a tool asks for it.
+    container = ApplicationContainer()
+    container.settings.override(providers.Object(settings))
+
     # ── Register tools ───────────────────────────────────────────────────────
-    _register_tools(mcp, settings)
+    _register_tools(mcp, settings, container)
 
     # ── Register resources ───────────────────────────────────────────────────
     _register_resources(mcp, settings)
@@ -194,8 +212,11 @@ def _create_mcp_server() -> Any:
     return mcp
 
 
-def _register_tools(mcp: Any, settings: Any) -> None:
+def _register_tools(mcp: Any, settings: Any, container: Any) -> None:
     """Register all MCP tools on the server.
+
+    `container` is the app's ApplicationContainer; a tool that needs a shared
+    part (vector store, services) asks the container for it.
 
     Each tool is a function decorated with @mcp.tool().  The function's
     docstring is the description exposed to clients.  Type annotations on
@@ -206,8 +227,10 @@ def _register_tools(mcp: Any, settings: Any) -> None:
     """
 
     # ── Tool 1: chat ─────────────────────────────────────────────────────────
+    # The MCP library's decorators have loose type hints, so mypy needs the
+    # "type: ignore[untyped-decorator]" on each one. It changes nothing at runtime.
 
-    @mcp.tool()
+    @mcp.tool()  # type: ignore[untyped-decorator]
     async def chat(message: str) -> str:
         """Send a message to the AI assistant and get a response.
 
@@ -235,7 +258,7 @@ def _register_tools(mcp: Any, settings: Any) -> None:
             # Build a fresh agent for this call (stateless — no conversation history)
             # To add conversation history: accept conversation_id, load from DB/Redis
             model = build_model(settings.llm)
-            agent: Agent[None, QAAnswer] = Agent(  # type: ignore[assignment]
+            agent: Agent[None, QAAnswer] = Agent(
                 model,
                 output_type=QAAnswer,
                 system_prompt=(
@@ -259,7 +282,7 @@ def _register_tools(mcp: Any, settings: Any) -> None:
 
     # ── Tool 2: search_knowledge_base ────────────────────────────────────────
 
-    @mcp.tool()
+    @mcp.tool()  # type: ignore[untyped-decorator]
     async def search_knowledge_base(query: str, top_k: int = 5) -> str:
         """Search the knowledge base for documents relevant to a query.
 
@@ -280,9 +303,7 @@ def _register_tools(mcp: Any, settings: Any) -> None:
         logger.info("MCP tool called: search_knowledge_base", query=query[:80])
 
         try:
-            from genai_template.vectorstore.azure_search import AzureAISearchStore
-
-            store = AzureAISearchStore(settings=settings.vector_store)
+            store = container.vector_store()
             results = await store.search(query=query, top_k=min(top_k, 20))
 
             if not results:
@@ -328,7 +349,7 @@ def _register_resources(mcp: Any, settings: Any) -> None:
 
     # ── Resource: conversation history ───────────────────────────────────────
 
-    @mcp.resource("conversation://{conversation_id}")
+    @mcp.resource("conversation://{conversation_id}")  # type: ignore[untyped-decorator]
     async def get_conversation(conversation_id: str) -> str:
         """Read the message history of a conversation.
 
@@ -343,8 +364,8 @@ def _register_resources(mcp: Any, settings: Any) -> None:
             Formatted conversation history, or an error message if not found.
 
         Note:
-            This resource requires Postgres to be running and the DATABASE_URL
-            environment variable to be set.  The `chat` tool works without it.
+            This resource needs the database from DATABASE_URL, with its
+            tables created (make migrate).  The tools work without it.
         """
         logger.info("MCP resource read: conversation", conversation_id=conversation_id)
 
@@ -416,6 +437,9 @@ Examples:
 
     args = parser.parse_args()
     settings = get_settings()
+    # Logs go to stderr: in stdio mode, stdout carries the MCP messages and a
+    # stray log line there would confuse the client.
+    setup_logging(settings, stream=sys.stderr)
 
     # CLI args override settings; settings override hardcoded defaults
     transport = args.transport or settings.mcp.server_transport
@@ -432,7 +456,7 @@ Examples:
             )
         logger.warning("MCP HTTP transport has NO authentication. Use it only locally.")
 
-    mcp = _create_mcp_server()
+    mcp = _create_mcp_server(host=host, port=port)
 
     logger.info(
         "Starting MCP server",
@@ -445,7 +469,7 @@ Examples:
     if transport == "stdio":
         mcp.run()  # blocks until stdin is closed
     else:
-        mcp.run(transport="streamable-http", host=host, port=port)
+        mcp.run(transport="streamable-http")
 
 
 if __name__ == "__main__":
