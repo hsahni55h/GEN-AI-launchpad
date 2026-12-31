@@ -30,10 +30,10 @@ WHAT IS HERE
 
 from __future__ import annotations
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from functools import wraps
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
@@ -42,8 +42,6 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from fastapi import FastAPI
 
     from genai_template.settings import Settings
@@ -107,6 +105,8 @@ def instrument_app(app: FastAPI) -> None:
         pass
 
     try:
+        # The openinference package doesn't list this class as exported, so
+        # mypy can't see it. The import itself works.
         from openinference.instrumentation.pydantic_ai import (  # type: ignore[attr-defined]
             PydanticAIInstrumentor,
         )
@@ -136,8 +136,11 @@ def get_tracer(name: str = "genai-template") -> trace.Tracer:
     return trace.get_tracer(name)
 
 
-def traced(name: str) -> Callable:  # type: ignore[type-arg]
+def traced[F: Callable[..., Any]](name: str) -> Callable[[F], F]:
     """Decorator to wrap a function in a custom OTel span.
+
+    Works on both normal and async functions. The decorated function keeps
+    its exact type, so callers and mypy see the same signature as before.
 
     Args:
         name: Name for the span created around the decorated function.
@@ -146,7 +149,7 @@ def traced(name: str) -> Callable:  # type: ignore[type-arg]
         A decorator that wraps the target function in an OTel span.
     """
 
-    def decorator(func: Callable) -> Callable:  # type: ignore[type-arg]
+    def decorator(func: F) -> F:
         @wraps(func)
         async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
             tracer = get_tracer()
@@ -159,11 +162,11 @@ def traced(name: str) -> Callable:  # type: ignore[type-arg]
             with tracer.start_as_current_span(name):
                 return func(*args, **kwargs)
 
-        import asyncio
+        import inspect
 
-        if asyncio.iscoroutinefunction(func):
-            return async_wrapper
-        return sync_wrapper
+        if inspect.iscoroutinefunction(func):
+            return cast(F, async_wrapper)
+        return cast(F, sync_wrapper)
 
     return decorator
 

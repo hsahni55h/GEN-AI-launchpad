@@ -106,4 +106,6 @@ def get_logger(name: str | None = None) -> structlog.stdlib.BoundLogger:
     Returns:
         A bound structlog logger instance.
     """
-    return structlog.get_logger(name)  # type: ignore[no-any-return]
+    # structlog types get_logger() as returning Any; the annotation says what it is.
+    logger: structlog.stdlib.BoundLogger = structlog.get_logger(name)
+    return logger

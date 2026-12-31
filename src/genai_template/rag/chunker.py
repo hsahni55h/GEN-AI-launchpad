@@ -63,7 +63,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from genai_template.memory.token_utils import estimate_tokens
 from genai_template.observability.logging import get_logger
@@ -93,7 +93,9 @@ class Chunk:
     char_end: int
     token_estimate: int
 
-    def to_document(self, source: str, extra_metadata: dict | None = None) -> dict:  # type: ignore[type-arg]
+    def to_document(
+        self, source: str, extra_metadata: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         """Convert this chunk into a document dict ready for VectorStore.upsert().
 
         Args:
@@ -114,7 +116,7 @@ class Chunk:
         """
         # Extra metadata goes first, so it can never overwrite the fields
         # below: "source" is what delete and re-ingest rely on.
-        metadata: dict = {  # type: ignore[type-arg]
+        metadata: dict[str, Any] = {
             **(extra_metadata or {}),
             "source": source,
             "chunk_index": self.index,

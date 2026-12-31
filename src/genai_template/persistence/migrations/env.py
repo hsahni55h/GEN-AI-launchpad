@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 from logging.config import fileConfig
+from typing import Any
 
 from alembic import context
 from sqlalchemy import pool
@@ -41,7 +42,7 @@ def _database_url() -> str:
     return config.get_main_option("sqlalchemy.url") or get_settings().database.url
 
 
-def _configure(**kwargs: object) -> None:
+def _configure(**kwargs: Any) -> None:
     """Settings shared by offline and online mode."""
     is_sqlite = _database_url().startswith("sqlite")
     context.configure(
@@ -54,7 +55,7 @@ def _configure(**kwargs: object) -> None:
         # `make migration` think every id column changed. Only compare column
         # types on real databases like Postgres.
         compare_type=not is_sqlite,
-        **kwargs,  # type: ignore[arg-type]
+        **kwargs,
     )
 
 

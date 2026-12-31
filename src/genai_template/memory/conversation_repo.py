@@ -224,8 +224,8 @@ class ConversationRepo:
         cost: float | None = None,
         latency_ms: int | None = None,
         prompt_version: str | None = None,
-        tool_calls: dict | None = None,  # type: ignore[type-arg]
-        tool_results: dict | None = None,  # type: ignore[type-arg]
+        tool_calls: dict[str, object] | None = None,
+        tool_results: dict[str, object] | None = None,
     ) -> Message:
         """Persist a single message to the conversation.
 
