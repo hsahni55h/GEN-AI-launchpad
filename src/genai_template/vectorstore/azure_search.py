@@ -1,4 +1,4 @@
-"""Azure AI Search store: an unfinished example of a cloud vector store.
+"""Azure AI Search store: a skeleton showing how to add a cloud vector store.
 
 What it is:
     A skeleton for a vector store (a database that finds the text chunks most

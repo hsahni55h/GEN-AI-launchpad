@@ -189,8 +189,8 @@ class VectorStoreSettings(BaseModel):
     """Where document chunks are saved and searched. Variables start with VECTOR_STORE__."""
 
     # in_memory: works out of the box (matches on shared words; data is lost on
-    # restart). azure_search: an unfinished skeleton; picking it stops the app
-    # with a message that explains how to finish it.
+    # restart). azure_search: a skeleton to complete; until then, picking it
+    # stops the app with a message that explains how to finish it.
     provider: Literal["in_memory", "azure_search"] = "in_memory"
     # Name of the search index.
     index_name: str = "knowledge-base"

@@ -1,15 +1,82 @@
 # GEN-AI Launchpad
 
+**Production-ready building blocks to build GenAI applications right away:
+agents, RAG, chat memory and MCP, with any LLM.**
+
 [![Open in GitHub Codespaces](https://img.shields.io/badge/Open_in-Codespaces-2ea44f?logo=github)](https://codespaces.new/hsahni55h/GEN-AI-launchpad) [![CI](https://github.com/hsahni55h/GEN-AI-launchpad/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hsahni55h/GEN-AI-launchpad/actions/workflows/ci.yml) [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/) [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE) [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv) [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 
-A starter kit for building the backend of a GenAI app in Python. It gives you
-ready-made, well-explained **building blocks**: agents, RAG (answering from
-your own documents), chat memory, MCP tools, prompts, and an HTTP API around
-them. It is **not a finished product**. You fork it, plug in your own LLM
-provider and database, and change the pieces you need. Every folder has a
-short README, and every file starts with a plain explanation of what it does.
+## Why I built this
 
-There is no user interface. You talk to it over HTTP (or over MCP).
+I've been working in the GenAI space for a while, and one thing kept
+bothering me. There are countless tutorials and videos on building GenAI
+apps, and almost every one spends most of its time on the same setup:
+connecting a model, storing chat history, adding document search, wiring up
+tools, handling errors. Only at the end do you get to the part that matters —
+your actual idea.
+
+GEN-AI Launchpad is that setup, done once and done properly: production-ready
+building blocks for the model, chat history, document search, tools and error
+handling. Whether you're building a chatbot, a RAG app, an agent, or a
+multi-agent system, you plug in your own LLM provider and database and go
+straight to building a production-ready application.
+
+Every folder has a short README and every file starts with a plain
+explanation, so you can read and change any part with confidence. It is a
+backend: your web app, mobile app or any HTTP client talks to it over HTTP,
+and AI apps such as Claude Desktop can use it over MCP.
+
+## Key features
+
+Everything below ships today, is covered by tests, and works with the LLM
+provider and database you plug in.
+
+- **Any LLM provider.** OpenAI, Azure OpenAI, Anthropic, Google, AWS Bedrock,
+  Groq, or a free local model through Ollama, picked with one setting.
+- **Agents with tools.** A QA agent that searches your documents, a router
+  that sends each message to the right agent, and fan-out that asks several
+  agents at once.
+- **RAG built in.** Add documents through the API; answers come with their
+  sources.
+- **Chat memory.** Conversations are saved in Postgres (or SQLite) and cached
+  in Redis, and each user sees only their own.
+- **MCP both ways.** Run the app as an MCP server for Claude Desktop and other
+  MCP apps, and let your agents use tools from other MCP servers.
+- **Built for real traffic.** API-key login, timeouts and retries for LLM
+  calls, clear errors (429, 502, 504) when a provider is busy or down, and
+  health and readiness checks.
+- **Observability.** Structured logs with a request ID on every line, and
+  optional traces of every request and LLM call in Arize Phoenix.
+- **Docker ready.** A small production image, and one command to run the API
+  with Postgres, Redis and Phoenix.
+- **Tested.** Close to 300 tests, strict type checks and linting in CI, and
+  tests that run every demo so they keep working.
+- **Runs with no keys.** A built-in fake LLM lets you try everything, and run
+  the tests, offline and for free.
+
+## What you can build with it
+
+| You want... | Start from |
+|---|---|
+| A support bot or internal assistant that remembers the conversation | [Demo 1: chatbot](examples/1_chatbot/README.md) |
+| Chat with your own documents (policies, manuals, wikis) | [Demo 2: chat with your docs](examples/2_chat_with_docs/README.md) |
+| A team of agents, with a router that picks the right specialist | [Demo 3: agent team](examples/3_agent_team/README.md) |
+| Your knowledge base as a tool in Claude Desktop or any MCP app | [Demo 4: MCP](examples/4_mcp/README.md) |
+| Your own specialised agent with its own tools | [Demo 5: build your own agent](examples/5_build_your_own_agent/README.md) |
+
+## From idea to production
+
+Four steps from a first try to a production-ready app. You bring the LLM
+provider and the database; the rest is already in place.
+
+1. **Try it.** Run `make demo`, or open it in Codespaces with one click. No
+   keys needed. See [Quick start](#quick-start-no-api-keys-needed).
+2. **Plug in your provider.** Set `LLM__MODEL` and `LLM__API_KEY`, and pick
+   your database and vector store. See [Plug in your own](#plug-in-your-own).
+3. **Add your own agent.** Write its prompt, its code and its tools, and
+   register it. See [Demo 5](examples/5_build_your_own_agent/README.md) and
+   [agents/](src/genai_template/agents/README.md).
+4. **Deploy.** Ship the Docker image with Postgres and Redis, turn on API-key
+   login and tracing. See [Running in production](#running-in-production).
 
 ## Contents
 
@@ -23,9 +90,10 @@ There is no user interface. You talk to it over HTTP (or over MCP).
 - [Plug in your own](#plug-in-your-own)
 - [Configuration](#configuration)
 - [Running in production](#running-in-production)
-- [Kept simple on purpose](#kept-simple-on-purpose)
+- [Design choices and how to extend them](#design-choices-and-how-to-extend-them)
 - [Project layout](#project-layout)
 - [Development commands](#development-commands)
+- [Actively maintained](#actively-maintained)
 
 ## What's inside
 
@@ -311,8 +379,8 @@ example for each provider. Embeddings work the same way with
 `make migrate`. See [persistence/](src/genai_template/persistence/README.md).
 
 **Vector store.** `in_memory` (the default) works with no setup but matches
-words, not meaning, and forgets everything on restart. `azure_search` is an
-example skeleton: choosing it stops with the steps to finish it. To use
+words, not meaning, and forgets everything on restart. `azure_search` is a
+ready skeleton: choosing it stops with the steps to complete it. To use
 another store (for example pgvector or a hosted vector database), write a
 class with the methods in
 [`vectorstore/base.py`](src/genai_template/vectorstore/base.py) and select it
@@ -367,41 +435,42 @@ your platform (the end of `.env.example` lists them): `ENV=prod`,
 (`DATABASE_URL`) and Redis (`REDIS_URL`). Run `alembic upgrade head` before
 each new version starts.
 
-Be honest with yourself about the vector store: the only finished one,
-`in_memory`, lives inside one process. Keep one worker (the image's default,
+One thing to plan for: the built-in `in_memory` vector store lives inside
+one process. Keep one worker (the image's default,
 `WEB_CONCURRENCY=1`) while you use it. To run several workers or servers,
 first plug in a shared store (see [Plug in your own](#plug-in-your-own)).
 Conversations are already shared, because they live in Postgres and Redis.
 
-## Kept simple on purpose
+## Design choices and how to extend them
 
-These are choices that keep the code easy to read. Change them when your app
-needs it.
+These choices keep the code easy to read and change. Each one says how to
+take it further when your app needs more.
 
-- **Memory is a window.** The LLM sees the newest 50 messages of a
+- **Memory is a sliding window.** The LLM sees the newest 50 messages of a
   conversation, trimmed further to fit a token budget. Change the number with
   `MEMORY__HISTORY_LIMIT`. Older messages stay in the database. Redis only
   caches recent messages to make reads fast; if it is down, chat reads from
   the database (see [memory/](src/genai_template/memory/README.md)).
-  Summarising old messages is built in but switched off; see the
+  Summarising old messages is built in and ready to switch on; see the
   commented-out call in
   [`services/chat_service.py`](src/genai_template/services/chat_service.py).
-- **One knowledge base for everyone.** Every user searches the same
-  documents. To keep documents per user or per team, store an owner with each
-  chunk and filter searches by it.
-- **The MCP server is its own process.** With the `in_memory` store its
-  knowledge base is separate from the API's, so it doesn't see documents
-  added through the HTTP API. Use a shared store for that. Its `chat` tool
+- **One shared knowledge base.** Every user searches the same documents,
+  which suits a company wiki or help centre. To keep documents per user or
+  per team, store an owner with each chunk and filter searches by it.
+- **The MCP server is its own process.** With the `in_memory` store it keeps
+  its own knowledge base, separate from the API's. Plug in a shared store and
+  both see the same documents. Its `chat` tool
   saves conversations as one user (`MCP__SERVER_USER_ID`), in the same
   database and Redis as the API (see [mcp/](src/genai_template/mcp/README.md)).
-- **Rate limits are not passed on.** When the LLM provider still says "too
-  many requests" after the retries, the API answers 429, but without the
-  provider's `Retry-After` header.
-- **App metrics are a placeholder.** Traces already show timings;
+- **Busy providers get a clean 429.** When the LLM provider still says "too
+  many requests" after the retries, the API answers 429 with a friendly
+  message. If your clients need the provider's `Retry-After` header, pass it
+  on in [`api/exception_handlers.py`](src/genai_template/api/exception_handlers.py).
+- **Metrics have a ready place.** Traces already show timings;
   [`observability/metrics.py`](src/genai_template/observability/metrics.py)
-  is where you could add counters.
-- **Text only.** `POST /ingest` takes plain text. Extract text from PDFs or
-  other files on your side first.
+  is where you add your own counters.
+- **Plain text in.** `POST /ingest` takes plain text. For PDFs or Word files,
+  add a text extractor in front of it.
 
 ## Project layout
 
@@ -436,9 +505,15 @@ make compose-up   # start Postgres, Redis and Phoenix (compose-down stops them)
 make help         # list all commands
 ```
 
-Want to help or change something? See [CONTRIBUTING.md](CONTRIBUTING.md).
-Found a security problem? Please report it privately, as described in
+## Actively maintained
+
+I use this and keep improving it, so expect regular updates as the tools and
+good practices move on. Feedback, issues and pull requests are very welcome;
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to get started. Found a
+security problem? Please report it privately, as described in
 [SECURITY.md](SECURITY.md).
+
+If this saves you time, please give it a ⭐. It helps others find it.
 
 ## License
 

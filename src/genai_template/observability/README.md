@@ -75,5 +75,5 @@ Open http://localhost:6006 to browse the traces.
 |---|---|
 | `logging.py` | `setup_logging()` and `get_logger()`: structured logs with trace ids. |
 | `tracing.py` | `setup_tracing()`, `instrument_app()`, `start_span()` and `@traced`: traces sent to Phoenix. |
-| `metrics.py` | An empty placeholder for your own metrics. |
+| `metrics.py` | A ready place for your own metrics (counters, timings). |
 | `__init__.py` | Marks the folder as a package and lists the files above. |
