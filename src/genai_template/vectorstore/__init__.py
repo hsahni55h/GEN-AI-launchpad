@@ -6,7 +6,7 @@ look things up first, then let the LLM answer) use it to find context.
 
 - base.py: the VectorStore contract every store follows, plus shared helpers.
 - in_memory.py: the default store, ready to use, keeps data in memory.
-- azure_search.py: an unfinished example showing how to add a cloud store.
+- azure_search.py: a ready skeleton showing how to add a cloud store.
 
 See README.md in this folder for how to use or replace it.
 """

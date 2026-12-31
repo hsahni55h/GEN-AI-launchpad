@@ -101,8 +101,8 @@ def _build_vector_store(settings: VectorStoreSettings) -> VectorStore:
 
     - in_memory: the default. No setup; matches on shared words; data is lost
       when the app stops. Fine for demos and tests.
-    - azure_search: an unfinished skeleton. It raises NotImplementedError;
-      vectorstore/azure_search.py explains how to finish it.
+    - azure_search: a skeleton to complete. Until then it raises
+      NotImplementedError; vectorstore/azure_search.py explains how to finish it.
 
     To add your own store:
     1. Write a class with the methods of VectorStore (vectorstore/base.py)
@@ -155,7 +155,7 @@ class ApplicationContainer(containers.DeclarativeContainer):
     )
 
     # Vector store, picked by VECTOR_STORE__PROVIDER: "in_memory" (default)
-    # or "azure_search" (an unfinished skeleton).
+    # or "azure_search" (a skeleton to complete).
     vector_store = providers.Singleton(
         _build_vector_store,
         settings=settings.provided.vector_store,

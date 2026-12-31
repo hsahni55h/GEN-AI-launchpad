@@ -78,5 +78,5 @@ To use your own database (any cloud or local vector database):
 |---|---|
 | `base.py` | The `VectorStore` contract, the `SearchResult` type, and helpers (`vector_store_errors`, `clamp_top_k`). |
 | `in_memory.py` | The default store: keeps chunks in memory and ranks them by shared words. |
-| `azure_search.py` | Unfinished Azure AI Search store, with step-by-step notes for finishing it. |
+| `azure_search.py` | Azure AI Search store skeleton, with step-by-step notes for completing it. |
 | `__init__.py` | Marks the folder as a package and lists the files above. |
