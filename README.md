@@ -18,6 +18,7 @@ There is no user interface. You talk to it over HTTP (or over MCP).
 - [How a chat request flows](#how-a-chat-request-flows)
 - [Quick start](#quick-start-no-api-keys-needed)
 - [Install only what you need](#install-only-what-you-need)
+- [Demos](#demos)
 - [Building blocks](#building-blocks)
 - [Plug in your own](#plug-in-your-own)
 - [Configuration](#configuration)
@@ -209,6 +210,23 @@ providers: the code only loads them when you turn them on. To delete code too:
 Then run `make typecheck lint test` to find anything left over (and delete
 the tests for the removed code).
 
+## Demos
+
+Five small, runnable examples in [examples/](examples/). Demos 1 to 3 talk to
+the app over HTTP: start it with `make demo`, then run the script in a
+second terminal. Each works with the fake LLM and shows how to switch to a
+real one (OpenAI, Claude, or a free local model with Ollama).
+
+| Demo | What you'll see | Run it |
+|---|---|---|
+| [1. Chatbot](examples/1_chatbot/README.md) | A chat that remembers your name, a streamed answer, saved conversations | `uv run python examples/1_chatbot/run.py` |
+| [2. Chat with your docs](examples/2_chat_with_docs/README.md) | RAG: add a document, ask about it, see the source, remove it | `uv run python examples/2_chat_with_docs/run.py` |
+| [3. Agent team](examples/3_agent_team/README.md) | A router picking an agent, and several agents answering at once | `uv run python examples/3_agent_team/run.py` |
+| [4. MCP](examples/4_mcp/README.md) | Claude Desktop searching your knowledge base | Step-by-step guide |
+| [5. Build your own agent](examples/5_build_your_own_agent/README.md) | Adding a math helper agent with its own tool, step by step | `uv run python examples/5_build_your_own_agent/run.py` |
+
+The tests run every demo, so they keep working as the code changes.
+
 ## Building blocks
 
 Each folder has its own README with a small example and how to change it.
@@ -382,6 +400,7 @@ src/genai_template/   the app: one folder per building block (see the table abov
   containers.py       builds every part and connects them
   settings.py         all settings
 prompts/              the agents' instructions (YAML files)
+examples/             five runnable demos (see Demos above)
 tests/                unit/ (single parts) and integration/ (full HTTP calls)
 .env.example          every setting, explained; copy it to .env
 docker-compose.yml    Postgres, Redis and Phoenix for local development
