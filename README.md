@@ -696,6 +696,7 @@ make help          # Show all commands
 | `ANTHROPIC_API_KEY` | Anthropic API key (if using Anthropic) |
 | `AZURE_SEARCH_ENDPOINT` | Azure AI Search endpoint (if using Azure Search) |
 | `AZURE_SEARCH_API_KEY` | Azure AI Search API key |
+| `PHOENIX__ENABLED` | `true` to send traces to Phoenix (off by default) |
 | `PHOENIX_COLLECTOR_ENDPOINT` | OTLP endpoint for traces (e.g. `http://phoenix:6006/v1/traces`) |
 
 ### Docker
@@ -721,7 +722,7 @@ The app is stateless — scale horizontally behind a load balancer. Session stat
 
 ```bash
 # Production: run with gunicorn
-gunicorn genai_template.main:app \
+gunicorn "genai_template.main:create_app()" \
   -w 4 \
   -k uvicorn.workers.UvicornWorker \
   --bind 0.0.0.0:8000

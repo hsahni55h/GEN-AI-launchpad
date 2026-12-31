@@ -197,8 +197,9 @@ class PhoenixSettings(BaseModel):
     Variables start with PHOENIX__.
     """
 
-    # Turn tracing on or off.
-    enabled: bool = True
+    # Off by default, so the app never tries to reach a Phoenix server you
+    # haven't started. Set PHOENIX__ENABLED=true to turn tracing on.
+    enabled: bool = False
     # Where to send traces. Short name: PHOENIX_COLLECTOR_ENDPOINT.
     collector_endpoint: str = "http://localhost:6006/v1/traces"
     # Name and version shown for this app in Phoenix.

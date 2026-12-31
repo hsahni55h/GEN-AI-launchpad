@@ -7,7 +7,7 @@ install:  ## Install all dependencies (including dev) and git hooks
 	uv run pre-commit install
 
 run:  ## Run the development server with hot reload
-	uv run uvicorn genai_template.main:app --reload --host 0.0.0.0 --port 8000
+	uv run uvicorn --factory genai_template.main:create_app --reload --host 0.0.0.0 --port 8000
 
 # ─── Quality ───────────────────────────────────────────────────────────────────
 
