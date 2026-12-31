@@ -1,5 +1,7 @@
 # GenAI Application Starter Kit
 
+[![CI](https://github.com/hsahni55h/GEN-AI-launchpad/actions/workflows/ci.yml/badge.svg)](https://github.com/hsahni55h/GEN-AI-launchpad/actions/workflows/ci.yml)
+
 A **production-ready Python backend template** for building GenAI applications. Fork it, replace the example domain logic, and ship. No UI — pure backend.
 
 **What you get out of the box:**
