@@ -1,16 +1,19 @@
-"""Application-wide exception hierarchy.
+"""The app's own error types, each tied to an HTTP status code.
 
-Each exception maps to an HTTP status code in api/exception_handlers.py
-(_STATUS_MAP). Raise these from services and helpers instead of returning
-error values, and the API turns them into a clear JSON error response.
+Raise one of these from a service or helper when something goes wrong. The
+API turns it into a clean JSON error with the right status code; the mapping
+lives in _STATUS_MAP in api/exception_handlers.py (AppError itself, and any
+error not in the map, gives 500).
 
-The message of each error is sent to the client, so keep it short and
-general (no keys, URLs or stack details). Attach the real cause with
-`raise ... from exc`: it is written to the server log, not sent to the client.
+The error message is sent to the caller, so keep it short and general: no
+keys, URLs or stack details. Attach the real cause with `raise ... from exc`;
+it is written to the server log, not sent to the caller.
 
-To add your own error: subclass AppError (or a closer match below), give it an
-error_code, and add it to _STATUS_MAP. A subclass with no entry of its own uses
-its parent's status code.
+    raise VectorStoreError("The document store is not available right now.") from exc
+
+To add your own error, subclass AppError (or the closest error below), give
+it an error_code, and add it to _STATUS_MAP. A subclass that is not in the
+map uses its parent's status code.
 """
 
 from __future__ import annotations
@@ -19,12 +22,18 @@ from typing import Any
 
 
 class AppError(Exception):
-    """Base application error — all custom exceptions inherit from this."""
+    """Base class for every app error (500 unless a subclass maps elsewhere).
+
+    Attributes:
+        error_code: Short machine-readable code sent to the caller.
+        details: Optional extra data about the error.
+    """
 
     error_code: str = "APP_ERROR"
     details: Any = None
 
     def __init__(self, message: str = "", details: Any = None) -> None:
+        """Keep the message for the caller and any extra details."""
         self.details = details
         super().__init__(message)
 
@@ -38,8 +47,8 @@ class LLMProviderError(AppError):
 class AgentRoutingError(LLMProviderError):
     """The router agent picked an agent that does not exist (502).
 
-    This is the model's mistake, not the caller's, so it counts as a bad
-    answer from the AI service.
+    It is a subclass of LLMProviderError because this is the model's mistake,
+    not the caller's.
     """
 
     error_code = "AGENT_ROUTING_ERROR"
@@ -52,7 +61,7 @@ class LLMTimeoutError(AppError):
 
 
 class PromptNotFoundError(AppError):
-    """Requested prompt template does not exist in any store."""
+    """The requested prompt is not in the prompt files or the database (404)."""
 
     error_code = "PROMPT_NOT_FOUND"
 
@@ -64,13 +73,13 @@ class VectorStoreError(AppError):
 
 
 class ConversationNotFoundError(AppError):
-    """The requested conversation does not exist (or belongs to someone else) (404)."""
+    """The conversation does not exist or belongs to another user (404)."""
 
     error_code = "CONVERSATION_NOT_FOUND"
 
 
 class ValidationFailedError(AppError):
-    """Input validation failed beyond Pydantic's default handling (422)."""
+    """The input is invalid in a way the automatic request checks did not catch (422)."""
 
     error_code = "VALIDATION_FAILED"
 
