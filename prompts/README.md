@@ -1,59 +1,71 @@
-# Prompts Directory
+# Prompt files
 
-This directory contains all prompt templates used by agents in the application.
+How to write the prompt files in this folder. The code that loads them is
+explained in [src/genai_template/prompts](../src/genai_template/prompts/README.md).
 
-## Structure
+## Folder layout
 
 ```
 prompts/
-├── system/          # System prompts (agent instructions)
+├── system/                    # instructions for an agent
 │   └── qa_agent.yaml
-├── user/            # User message templates
-│   └── qa_user_template.yaml
-└── README.md
+└── user/                      # templates for the user's message
+    └── qa_user_template.yaml
 ```
 
-## YAML Schema
+The store reads every `*.yaml` file under this folder (or the folder set in
+`PROMPT_STORE__YAML_DIR`), including sub-folders.
 
-Every prompt YAML file follows this schema:
+## What a prompt file looks like
 
 ```yaml
-name: <category>/<prompt_name>    # Unique identifier (matches file path)
-version: v1                        # Semantic version (v1, v2, ...)
-template: |                        # Jinja2 template string
-  Your prompt text here.
-  Use {{ variable }} for dynamic content.
-model_hints:                       # Optional: suggested model settings
+name: system/my_prompt        # the name code uses; without it, the file path is used
+version: v1                   # v1, v2, ... the newest one is used by default
+template: |                   # the prompt text, with {{ placeholders }}
+  You are a helpful assistant for {{ company }}.
+model_hints:                  # optional: suggested LLM settings
   temperature: 0.1
   max_tokens: 2048
-  model: gpt-4o
-metadata:                          # Optional: metadata for management
+metadata:                     # optional: notes for people
   author: your-name
-  description: What this prompt does
-  tags: [category, version]
+  description: What this prompt is for
+  tags: [example]
   created_at: "2024-01-01T00:00:00Z"
 ```
 
-## Versioning Conventions
+Only `template` is really needed: `name` defaults to the file path
+(`system/my_prompt.yaml` becomes `system/my_prompt`) and `version` defaults to
+`v1`. Nothing applies `model_hints` automatically; read them when you build an
+agent if you want to use them.
 
-- Increment `version` field when making changes: `v1` → `v2` → `v3`
-- The prompt store always serves the **latest version** unless a specific version is requested
-- Old versions remain available for rollback
-- In production, the DB store can override YAML prompts without a code deploy
+## Adding a prompt
 
-## Adding a New Prompt
+1. Create a YAML file in `system/` or `user/` with the fields above.
+2. Use it by name in your code:
+   `await ctx.deps.prompt_store.render("system/my_prompt", company="Acme")`.
+3. With `PROMPT_STORE__HOT_RELOAD=true`, edits are picked up without a restart.
+   Otherwise restart the app.
 
-1. Create a YAML file in the appropriate subdirectory (`system/` or `user/`)
-2. Follow the schema above
-3. The YAML store auto-discovers new files (hot-reload in dev mode)
-4. Reference it by name in your agent: `prompt_store.render("system/your_prompt")`
+## Versions
 
-## Template Variables
+- To change a prompt and keep the old one, add a second file (for example
+  `qa_agent_v2.yaml`) with the same `name` and a new `version`.
+- The newest version is used unless code asks for one:
+  `render("system/qa_agent", version="v1")`. Versions are compared naturally,
+  so `v10` is newer than `v9`.
+- When database overrides are on (`PROMPT_STORE__DB_ENABLED=true`), an active
+  row in the `prompt_versions` table wins over the file, so a prompt can be
+  changed in production without a deploy.
 
-Use Jinja2 syntax for dynamic content:
+## Placeholders
 
-- `{{ variable }}` — insert a variable
-- `{% if condition %}...{% endif %}` — conditionals (for an optional variable, use `{% if name is defined %}`: a variable that is used but not passed in is an error)
-- `{% for item in list %}...{% endfor %}` — loops
+Templates use Jinja2 (a template language):
 
-Variables are passed when calling `prompt_store.render(name, variable=value)`.
+- `{{ variable }}` inserts a value.
+- `{% if condition %}...{% endif %}` adds text only in some cases.
+- `{% for item in items %}...{% endfor %}` repeats text for each item.
+
+Pass values when you render: `render(name, variable=value)`. A variable that is
+used but not passed in is an error. For an optional one, wrap it in
+`{% if variable is defined %}...{% endif %}`, as `user/qa_user_template.yaml`
+does with `context`. Templates run in a sandbox, so they can't call Python code.
