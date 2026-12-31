@@ -175,8 +175,10 @@ class RedisSettings(BaseModel):
 class VectorStoreSettings(BaseModel):
     """Where document chunks are stored and searched. Variables start with VECTOR_STORE__."""
 
-    # in_memory (local, keyword match only), azure_search (cloud) or qdrant (not built yet).
-    provider: Literal["azure_search", "qdrant", "in_memory"] = "azure_search"
+    # in_memory: works out of the box (keyword match only, lost on restart).
+    # azure_search and qdrant are not built yet: picking one stops the app with
+    # a message that explains how to build it.
+    provider: Literal["in_memory", "azure_search", "qdrant"] = "in_memory"
     # Name of the search index.
     index_name: str = "knowledge-base"
     # How many search results to hand to the agent.

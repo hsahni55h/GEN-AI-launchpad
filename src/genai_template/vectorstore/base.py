@@ -1,7 +1,8 @@
 """VectorStore protocol — the contract for all vector database adapters.
 
 To swap vector stores, implement this protocol and register in the DI container.
-See vectorstore/azure_search.py for the reference implementation.
+See vectorstore/in_memory.py for a working implementation, and
+vectorstore/azure_search.py for a skeleton with steps for building a cloud store.
 """
 
 from __future__ import annotations

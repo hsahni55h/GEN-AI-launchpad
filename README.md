@@ -112,8 +112,8 @@ genai-starter-kit/
 │   │
 │   ├── vectorstore/
 │   │   ├── base.py               # VectorStore protocol (interface definition)
-│   │   ├── in_memory.py          # TF-IDF keyword store — zero deps, dev/test
-│   │   └── azure_search.py       # Azure AI Search adapter — production
+│   │   ├── in_memory.py          # TF-IDF keyword store — zero deps, the default
+│   │   └── azure_search.py       # Azure AI Search skeleton — not built yet, steps inside
 │   │
 │   ├── memory/
 │   │   ├── manager.py            # ConversationManager — Redis + Postgres
@@ -352,8 +352,8 @@ Required environment variables per provider:
 ### Switch the Vector Store
 
 ```bash
-VECTOR_STORE__PROVIDER=in_memory      # dev — keyword search, no external service needed
-# VECTOR_STORE__PROVIDER=azure_search  # production — requires Azure credentials
+VECTOR_STORE__PROVIDER=in_memory      # default — keyword search, no external service needed
+# VECTOR_STORE__PROVIDER=azure_search  # not built yet — see vectorstore/azure_search.py
 ```
 
 ### Switch the Embedding Provider
@@ -712,7 +712,7 @@ docker run -p 8000:8000 --env-file .env genai-template
 
 - **PostgreSQL 16+** — conversation history and prompt overrides
 - **Redis 7+** — session cache
-- **Azure AI Search** (or use `in_memory` for simple deployments)
+- **A vector store** — `in_memory` works today; `azure_search` is a skeleton you finish first
 - **Arize Phoenix** or any OTLP-compatible collector
 
 ### Scaling

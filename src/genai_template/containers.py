@@ -133,17 +133,20 @@ def _build_redis_client(url: str) -> object:
 
 
 def _build_vector_store(settings: object) -> object:
-    """Build the vector store from configuration.
+    """Build the document store picked by VECTOR_STORE__PROVIDER.
 
-    Supports three providers, chosen by the VECTOR_STORE__PROVIDER setting:
-      in_memory    — keyword-based, no external dependencies (dev/test default)
-      azure_search — Azure AI Search (production, requires Azure credentials)
-      qdrant       — Qdrant vector database (self-hosted alternative)
+      in_memory    — the default. Works with no setup; keyword search; data is
+                     lost when the app stops. Fine for demos and small apps.
+      azure_search — not built yet. Raises NotImplementedError; its file
+                     (vectorstore/azure_search.py) explains how to build it.
+      qdrant       — not built yet. Raises NotImplementedError.
 
-    To add a new vector store:
-    1. Implement the VectorStore protocol in vectorstore/<your_store>.py
-    2. Add a branch here for your provider name
-    3. Set VECTOR_STORE__PROVIDER to your provider name
+    To add a new store:
+    1. Write a class with the three methods of the VectorStore protocol
+       (vectorstore/base.py) in vectorstore/<your_store>.py
+    2. Add its name to VectorStoreSettings.provider in settings.py
+    3. Add a branch for it here
+    4. Set VECTOR_STORE__PROVIDER to that name
     """
     from genai_template.settings import VectorStoreSettings
 
@@ -157,15 +160,14 @@ def _build_vector_store(settings: object) -> object:
     elif s.provider == "azure_search":
         from genai_template.vectorstore.azure_search import AzureAISearchStore
 
-        return AzureAISearchStore(settings=s)
+        return AzureAISearchStore(settings=s)  # raises NotImplementedError until built
 
     elif s.provider == "qdrant":
-        # Qdrant adapter is not yet implemented — contributions welcome.
-        # See vectorstore/base.py for the protocol to implement.
         raise NotImplementedError(
-            "Qdrant vector store is not yet implemented. "
-            "See vectorstore/base.py for the VectorStore protocol. "
-            "Use 'in_memory' for dev or 'azure_search' for production."
+            "The qdrant vector store is not built yet. "
+            "Use VECTOR_STORE__PROVIDER=in_memory for now, or build it: write a class "
+            "with the methods in vectorstore/base.py and add a branch for it in "
+            "_build_vector_store() in containers.py."
         )
 
     else:
@@ -203,9 +205,9 @@ class ApplicationContainer(containers.DeclarativeContainer):
 
     # ─── Vector Store ────────────────────────────────────────────────────────
     # Provider is selected by the VECTOR_STORE__PROVIDER setting:
-    #   "in_memory"    — dev/test, keyword search, no external service needed
-    #   "azure_search" — production, requires Azure credentials
-    #   "qdrant"       — self-hosted alternative (not yet implemented)
+    #   "in_memory"    — the default: keyword search, no external service needed
+    #   "azure_search" — not built yet (skeleton with build steps)
+    #   "qdrant"       — not built yet
     vector_store = providers.Singleton(
         _build_vector_store,
         settings=settings.provided.vector_store,
@@ -214,7 +216,7 @@ class ApplicationContainer(containers.DeclarativeContainer):
     # ─── Embedding Service ───────────────────────────────────────────────────
     # Converts text chunks to vectors for the ingestion pipeline.
     # Provider set by the EMBEDDING__PROVIDER setting:
-    #   "fake"        — zero vectors, dev mode (works with in_memory store)
+    #   "fake"        — zero vectors, the default (fine with the in_memory store)
     #   "openai"      — OpenAI embeddings API
     #   "azure_openai" — Azure OpenAI embedding deployment
     embedder = providers.Singleton(
