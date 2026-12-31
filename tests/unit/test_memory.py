@@ -521,6 +521,26 @@ class TestConversationManagerLoad:
         assert result[0].parts[0].content == "cached message"
 
     @pytest.mark.asyncio
+    async def test_failed_ttl_refresh_still_uses_the_cache(
+        self, manager, fake_repo, fake_cache, monkeypatch
+    ) -> None:  # type: ignore[no-untyped-def]
+        """A failed TTL refresh is only logged; it doesn't reload from the database."""
+        conv_id = uuid.uuid4()
+        await fake_cache.set_messages(conv_id, [{"role": "user", "content": "cached message"}])
+
+        async def broken_refresh(conversation_id: uuid.UUID) -> None:
+            raise ConnectionError("redis went away")
+
+        async def db_must_not_be_used(*args: object, **kwargs: object) -> list[object]:
+            raise AssertionError("the database should not be read")
+
+        monkeypatch.setattr(fake_cache, "refresh_ttl", broken_refresh)
+        monkeypatch.setattr(fake_repo, "get_messages", db_must_not_be_used)
+
+        result = await manager.load(conv_id)
+        assert result[0].parts[0].content == "cached message"
+
+    @pytest.mark.asyncio
     async def test_load_falls_back_to_db_on_cache_miss(
         self, manager, fake_repo, fake_cache
     ) -> None:  # type: ignore[no-untyped-def]
