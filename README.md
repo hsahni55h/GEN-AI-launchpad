@@ -5,25 +5,48 @@ agents, RAG, chat memory and MCP, with any LLM.**
 
 [![Open in GitHub Codespaces](https://img.shields.io/badge/Open_in-Codespaces-2ea44f?logo=github)](https://codespaces.new/hsahni55h/GEN-AI-launchpad) [![CI](https://github.com/hsahni55h/GEN-AI-launchpad/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hsahni55h/GEN-AI-launchpad/actions/workflows/ci.yml) [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/) [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE) [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv) [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 
-## Why I built this
+## The idea behind this repository
 
-I've been working in the GenAI space for a while, and one thing kept
-bothering me. There are countless tutorials and videos on building GenAI
-apps, and almost every one spends most of its time on the same setup:
-connecting a model, storing chat history, adding document search, wiring up
-tools, handling errors. Only at the end do you get to the part that matters —
-your actual idea.
+I've been working in the GenAI space for a long time now, and one thing kept
+bothering me. Every new project starts the same way: setting up the project
+structure, choosing and installing packages, connecting a model, storing chat
+history, adding document search, wiring up tools, handling errors, and
+getting it ready to deploy. Countless tutorials and videos repeat that same
+setup before they get to the part that matters: your actual idea.
 
-GEN-AI Launchpad is that setup, done once and done properly: production-ready
-building blocks for the model, chat history, document search, tools and error
-handling. Whether you're building a chatbot, a RAG app, an agent, or a
-multi-agent system, you plug in your own LLM provider and database and go
-straight to building a production-ready application.
+The idea behind this repository is simple: GEN-AI Launchpad does all of that
+for you, once and properly. It gives you production-ready building blocks for
+agents, RAG, multi-agent systems and MCP, so you plug in your own LLM provider
+and database and go straight to building a production-ready application. It
+will save you a lot of time.
 
-Every folder has a short README and every file starts with a plain
-explanation, so you can read and change any part with confidence. It is a
-backend: your web app, mobile app or any HTTP client talks to it over HTTP,
-and AI apps such as Claude Desktop can use it over MCP.
+It is a backend: your web app, mobile app or any HTTP client talks to it over
+HTTP, and AI apps such as Claude Desktop can use it over MCP. I built it
+following solid software-engineering and design principles, so it stays
+robust as your project grows:
+
+- **Clear layers, swappable parts.** API, services, then agents, memory and
+  RAG; the vector store, embedder, prompt store and agents sit behind small
+  interfaces, and one container (dependency injection) connects them.
+- **Settings checked at startup.** Every setting comes from environment
+  variables (or a `.env` file) and is type-checked; a bad value stops the app
+  with a clear message, and it defaults to safe production settings.
+- **Strict code quality.** Strict type checks (mypy), linting with docstring
+  rules and formatting (ruff), run by pre-commit hooks and in CI.
+- **Tested on every change.** 280+ automated tests that run offline, including
+  every demo, plus a Docker build on every pull request; `main` only accepts
+  changes that pass.
+- **Resilient and easy to watch.** LLM calls get timeouts, retries with
+  backoff and clean errors; chat keeps working from the database if Redis is
+  down; logs are structured, and every request can be traced.
+- **Secure by default.** API-key login is on unless you choose dev mode, keys
+  stay out of logs and tracebacks, and the repository has secret scanning,
+  Dependabot and a security policy.
+- **Reproducible.** One uv lock file pins every package, and a small
+  multi-stage Docker image runs as a non-root user.
+- **Explained in plain English.** Every folder has a short README and every
+  file starts with a plain explanation, so you can change any part with
+  confidence.
 
 ## Key features
 
@@ -48,8 +71,6 @@ provider and database you plug in.
   optional traces of every request and LLM call in Arize Phoenix.
 - **Docker ready.** A small production image, and one command to run the API
   with Postgres, Redis and Phoenix.
-- **Tested.** Close to 300 tests, strict type checks and linting in CI, and
-  tests that run every demo so they keep working.
 - **Runs with no keys.** A built-in fake LLM lets you try everything, and run
   the tests, offline and for free.
 
@@ -80,6 +101,10 @@ provider and the database; the rest is already in place.
 
 ## Contents
 
+- [The idea behind this repository](#the-idea-behind-this-repository)
+- [Key features](#key-features)
+- [What you can build with it](#what-you-can-build-with-it)
+- [From idea to production](#from-idea-to-production)
 - [What's inside](#whats-inside)
 - [Built with](#built-with)
 - [How a chat request flows](#how-a-chat-request-flows)
