@@ -18,6 +18,7 @@ import yaml
 from genai_template.observability.logging import get_logger
 from genai_template.prompts.models import PromptMetadata, PromptTemplate
 from genai_template.prompts.rendering import render_prompt
+from genai_template.prompts.store import version_sort_key
 
 logger = get_logger(__name__)
 
@@ -123,8 +124,9 @@ class YamlPromptStore:
 
                 raise PromptNotFoundError(f"Prompt {name} version {version} not found")
             return template
-        # "Newest" = highest version string when sorted, e.g. v2 beats v1
-        latest_key = sorted(versions.keys())[-1]
+        # "Newest" = highest version in natural order, so v10 beats v9
+        # (see version_sort_key in prompts/store.py)
+        latest_key = max(versions, key=version_sort_key)
         return versions[latest_key]
 
     async def list_versions(self, name: str) -> list[str]:
@@ -134,11 +136,11 @@ class YamlPromptStore:
             name: Name of the prompt to look up.
 
         Returns:
-            List of available version strings, sorted ascending.
+            List of available version strings, oldest first (v9 before v10).
         """
         with self._lock:
             versions = self._templates.get(name, {})
-        return sorted(versions.keys())
+        return sorted(versions, key=version_sort_key)
 
     async def render(self, name: str, version: str | None = None, **variables: object) -> str:
         """Look up a prompt, then fill in its {{ jinja }} placeholders with the given variables.
