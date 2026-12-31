@@ -280,6 +280,7 @@ class TestSessionCacheWithFakeRedis:
     async def test_append_and_get(self, cache) -> None:  # type: ignore[no-untyped-def]
         """Verify appending and retrieving a single message."""
         conv_id = uuid.uuid4()
+        await cache.append_message(conv_id, {"role": "user", "content": "Hello"})
         messages = await cache.get_messages(conv_id)
         assert messages is not None
         assert len(messages) == 1
