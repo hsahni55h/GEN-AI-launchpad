@@ -97,7 +97,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title="GenAI Template",
-        description="Production-grade GenAI application template",
+        description="Ready-to-use, well-explained building blocks for GenAI backends",
         version="0.1.0",
         lifespan=lifespan,
         # The /docs and /redoc pages are turned off (not just hidden) unless

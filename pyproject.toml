@@ -1,7 +1,7 @@
 [project]
 name = "genai-template"
 version = "0.1.0"
-description = "Production-grade GenAI application template — backend only. Fork and adapt to any use case."
+description = "Ready-to-use, well-explained building blocks for GenAI backends. Fork it and plug in your own LLM and database."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"

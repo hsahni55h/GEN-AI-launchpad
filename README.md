@@ -1,753 +1,412 @@
-# GenAI Application Starter Kit
+# GEN-AI Launchpad
 
 [![CI](https://github.com/hsahni55h/GEN-AI-launchpad/actions/workflows/ci.yml/badge.svg)](https://github.com/hsahni55h/GEN-AI-launchpad/actions/workflows/ci.yml)
 
-A **production-ready Python backend template** for building GenAI applications. Fork it, replace the example domain logic, and ship. No UI — pure backend.
+A starter kit for building the backend of a GenAI app in Python. It gives you
+ready-made, well-explained **building blocks**: agents, RAG (answering from
+your own documents), chat memory, MCP tools, prompts, and an HTTP API around
+them. It is **not a finished product**. You fork it, plug in your own LLM
+provider and database, and change the pieces you need. Every folder has a
+short README, and every file starts with a plain explanation of what it does.
 
-**What you get out of the box:**
+There is no user interface. You talk to it over HTTP (or over MCP).
 
-- A working Q&A chat agent with conversation memory
-- A full RAG pipeline (ingest documents → ask questions)
-- Multi-agent orchestration (route requests to specialist agents)
-- MCP (Model Context Protocol) integration — consume and expose tools
-- Structured observability (traces, logs, metrics)
-- Layered configuration, dependency injection, and a test suite
+## Contents
 
-This is a **template, not a product**. Every piece is documented and designed to be replaced or extended for your specific use case.
+- [What's inside](#whats-inside)
+- [Built with](#built-with)
+- [How a chat request flows](#how-a-chat-request-flows)
+- [Quick start](#quick-start-no-api-keys-needed)
+- [Install only what you need](#install-only-what-you-need)
+- [Building blocks](#building-blocks)
+- [Plug in your own](#plug-in-your-own)
+- [Configuration](#configuration)
+- [Running in production](#running-in-production)
+- [Kept simple on purpose](#kept-simple-on-purpose)
+- [Project layout](#project-layout)
+- [Development commands](#development-commands)
 
----
+## What's inside
 
-## What Can I Build With This?
-
-| Use Case | How |
-|---|---|
-| **Q&A chatbot over your documents** | Ingest docs via `/ingest`, ask via `/chat` |
-| **Customer support agent** | Add a support specialist agent, point it at your KB |
-| **RAG-powered search** | Use the ingestion pipeline + vector store directly |
-| **Multi-agent system** | Add specialist agents; the router dispatches automatically |
-| **Claude Desktop integration** | Run the built-in MCP server, connect in `claude_desktop_config.json` |
-| **Structured data extraction** | Define a Pydantic output model; the agent returns typed JSON |
-| **Any domain-specific assistant** | Swap the system prompt and tools; everything else stays |
-
----
-
-## Architecture
-
-```
-HTTP Client
-    │
-    ▼
-FastAPI  (/api/v1/chat, /ingest, /sessions, /health)
-    │
-    ├── ChatService          — single-agent Q&A
-    ├── OrchestrateService   — multi-agent routing + fan-out
-    └── IngestionService     — RAG document ingestion
-          │
-          ├── AgentOrchestrator
-          │     ├── RouterAgent      — classifies intent
-          │     └── Specialist Agents (QA, …your agents here)
-          │           └── Pydantic AI Agent
-          │                 ├── LLM (Azure OpenAI / OpenAI / Anthropic)
-          │                 ├── Tools (search_knowledge_base, …)
-          │                 └── MCP Servers (filesystem, GitHub, Postgres, …)
-          │
-          ├── ConversationManager
-          │     ├── Redis       — fast session cache (last N messages)
-          │     └── PostgreSQL  — durable conversation history
-          │
-          ├── VectorStore
-          │     ├── InMemoryVectorStore  — dev/test (keyword search, no deps)
-          │     └── Azure AI Search      — production (semantic search)
-          │
-          ├── EmbeddingService
-          │     ├── FakeEmbeddingService    — dev/test (zero vectors)
-          │     ├── OpenAIEmbeddingService  — OpenAI API
-          │     └── AzureOpenAIEmbeddingService
-          │
-          └── PromptStore
-                ├── YAML files  — version-controlled prompts
-                └── Database    — runtime prompt overrides
+```mermaid
+flowchart LR
+    client([Your app or curl]) --> api[HTTP API<br/>FastAPI]
+    mcpclient([Claude Desktop or<br/>another MCP app]) --> mcpserver[MCP server]
+    api --> services[Services]
+    mcpserver --> services
+    services --> agents[Agents]
+    services --> memory[Chat memory]
+    services --> rag[RAG: chunk + embed]
+    agents --> llm[LLM provider<br/>OpenAI, Anthropic, ...]
+    agents --> prompts[Prompts<br/>YAML files]
+    agents --> store[(Vector store)]
+    agents -.-> mcptools([Outside MCP tools])
+    rag --> store
+    memory --> db[(Database<br/>Postgres or SQLite)]
+    memory --> cache[(Redis cache)]
 ```
 
-Observability (Arize Phoenix) auto-instruments every LLM call, tool execution, database query, and HTTP request.
+- **API**: the HTTP endpoints (chat, add documents, list conversations, health).
+- **Services**: the steps behind each endpoint, such as "load the history,
+  run the agent, save the answer".
+- **Agents**: an LLM plus instructions plus **tools** (functions the LLM may
+  call). The example QA agent answers questions from your documents.
+- **RAG** (retrieval-augmented generation): find the parts of your documents
+  that relate to a question and give them to the LLM, so it answers from them
+  instead of guessing.
+- **Vector store**: where document pieces are stored and searched.
+- **Chat memory**: saves each conversation, so the LLM knows what was said.
+- **MCP** (Model Context Protocol, a standard way for AI apps to share tools):
+  your agents can use tools from other MCP servers, and other AI apps can use
+  this one.
+- **Observability**: logs, plus optional traces (a timeline of each request
+  and LLM call) in Arize Phoenix.
 
----
+## Built with
 
-## Project Structure
+| Tool | Used for | Why |
+|---|---|---|
+| [Python](https://www.python.org/) 3.12 + [uv](https://docs.astral.sh/uv/) | Language and package manager | uv installs everything in seconds from one lock file. |
+| [FastAPI](https://fastapi.tiangolo.com/) | The HTTP API, including streamed replies | Fast, async, and writes the API docs for you. |
+| [pydantic-ai](https://ai.pydantic.dev/) | Agents, tools and LLM calls | One API for every LLM provider; switch with one setting. |
+| [Pydantic](https://docs.pydantic.dev/) + pydantic-settings | Data checks and settings from env vars | Bad input or settings fail early with a clear message. |
+| [SQLAlchemy](https://www.sqlalchemy.org/) (async) + [Alembic](https://alembic.sqlalchemy.org/) | Saving conversations; database migrations | Works with Postgres in production and SQLite for the demo and tests. |
+| [Redis](https://redis.io/) | Cache of recent chat messages | Fast reads; chat still works from the database if it is down. |
+| [dependency-injector](https://python-dependency-injector.ets-labs.org/) | Wiring the blocks together in `containers.py` | Swap a part in one place; tests can plug in fakes. |
+| [structlog](https://www.structlog.org/) + [OpenTelemetry](https://opentelemetry.io/) / [Arize Phoenix](https://phoenix.arize.com/) | Logs and traces | Readable logs in dev, JSON in production; see every LLM call on a timeline. |
+| [MCP](https://modelcontextprotocol.io/) Python SDK | The MCP server and outside MCP tools | The standard way to share tools between AI apps. |
+| [Docker](https://www.docker.com/), pytest, ruff, mypy | The app image and local Postgres, Redis, Phoenix; tests and checks | Same setup on every machine; CI runs the same checks. |
 
-```
-genai-starter-kit/
-│
-├── src/genai_template/
-│   ├── main.py                   # FastAPI app entry point
-│   ├── containers.py             # Dependency injection — all wiring in one place
-│   ├── settings.py               # Typed config (pydantic-settings)
-│   ├── exceptions.py             # Custom exception types
-│   │
-│   ├── api/
-│   │   ├── router.py             # Registers all route modules
-│   │   ├── deps.py               # Reusable FastAPI dependencies (auth, request ID)
-│   │   ├── middleware.py         # Logging, request ID injection
-│   │   ├── exception_handlers.py # Global error → HTTP response mapping
-│   │   └── v1/
-│   │       ├── chat.py           # POST /chat, /chat/stream, /chat/orchestrate, /chat/fan-out
-│   │       ├── ingest.py         # POST /ingest, DELETE /ingest/{source}
-│   │       ├── sessions.py       # GET /sessions, DELETE /sessions/{id}
-│   │       └── health.py         # GET /api/v1/health, /api/v1/ready
-│   │
-│   ├── agents/
-│   │   ├── base.py               # AgentDeps — shared dependency dataclass
-│   │   ├── qa_agent.py           # Example: Q&A specialist agent
-│   │   ├── orchestrator.py       # Router agent + AgentOrchestrator (fan-out, routing)
-│   │   └── tools/
-│   │       ├── retrieval.py      # search_knowledge_base tool
-│   │       └── parallel.py       # run_tools_parallel — async tool fan-out helper
-│   │
-│   ├── services/
-│   │   ├── chat_service.py       # Single-agent chat pipeline
-│   │   ├── orchestrate_service.py# Multi-agent orchestration pipeline
-│   │   └── ingestion_service.py  # RAG ingestion: chunk → embed → upsert
-│   │
-│   ├── rag/
-│   │   ├── chunker.py            # chunk_document() — fixed-size + paragraph strategies
-│   │   └── embedder.py           # EmbeddingService (fake, or any pydantic-ai embedding model)
-│   │
-│   ├── vectorstore/
-│   │   ├── base.py               # VectorStore protocol (interface definition)
-│   │   ├── in_memory.py          # TF-IDF keyword store — zero deps, the default
-│   │   └── azure_search.py       # Azure AI Search skeleton — not built yet, steps inside
-│   │
-│   ├── memory/
-│   │   ├── manager.py            # ConversationManager — Redis + Postgres
-│   │   ├── session_cache.py      # Redis session cache
-│   │   ├── conversation_repo.py  # PostgreSQL conversation repository
-│   │   ├── session.py            # Session data models
-│   │   └── token_utils.py        # Token estimation helpers
-│   │
-│   ├── mcp/
-│   │   ├── client.py             # build_mcp_servers() — connect to external MCP servers
-│   │   ├── server.py             # FastMCP server — expose this app as an MCP server
-│   │   └── settings.py           # MCPServerConfig, MCPSettings
-│   │
-│   ├── prompts/
-│   │   ├── yaml_store.py         # Load prompts from YAML files (hot-reload in dev)
-│   │   ├── db_store.py           # Load prompts from database (runtime overrides)
-│   │   └── composite.py          # Merges yaml + db stores (db takes precedence)
-│   │
-│   ├── persistence/
-│   │   ├── database.py           # Async SQLAlchemy engine + session factory
-│   │   └── models.py             # ORM models (conversations, messages, prompts)
-│   │
-│   ├── llm/
-│   │   ├── factory.py            # build_model() — creates the right LLM from config
-│   │   ├── reliable_model.py     # Timeout, retries and clear errors around the LLM
-│   │   ├── errors.py             # Turns LLM failures into API errors (502/504/429)
-│   │   └── retry.py              # Which errors to retry, and how (tenacity)
-│   │
-│   └── observability/
-│       ├── logging.py            # Structlog setup (JSON in prod, pretty in dev)
-│       ├── tracing.py            # OpenTelemetry + Arize Phoenix setup
-│       └── metrics.py            # Custom metrics helpers
-│
-├── prompts/
-│   ├── system/qa_agent.yaml      # System prompt for the QA agent
-│   └── user/qa_user_template.yaml# User message template
-│
-├── tests/
-│   ├── conftest.py               # Shared test fixtures
-│   ├── unit/                     # Fast tests — no network, no Docker
-│   └── integration/              # Full HTTP cycle with TestClient
-│
-├── .env.example                  # Every setting, explained. Copy to .env
-├── docker-compose.yml            # Postgres + Redis + Phoenix
-├── Dockerfile                    # Production container
-├── Makefile                      # Common dev commands
-└── pyproject.toml                # Dependencies, ruff, mypy, pytest config
+## How a chat request flows
+
+What happens on `POST /api/v1/chat`:
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant A as API
+    participant S as ChatService
+    participant M as Chat memory
+    participant Q as QA agent
+    participant L as LLM
+    participant V as Vector store
+    C->>A: POST /api/v1/chat
+    A->>A: check the API key
+    A->>S: chat(message, user)
+    S->>M: load earlier messages
+    S->>Q: run(message, history)
+    Q->>L: question + instructions
+    L-->>Q: "call search_knowledge_base"
+    Q->>V: search
+    V-->>Q: matching document pieces
+    Q->>L: the pieces
+    L-->>Q: answer
+    S->>M: save the question and answer
+    A-->>C: answer + conversation_id
 ```
 
----
+Adding a document and answering from it (RAG):
 
-## Tech Stack
+```mermaid
+flowchart TB
+    subgraph add [Add a document: POST /api/v1/ingest]
+        direction LR
+        doc[Your text] --> chunk[Cut into chunks] --> embed[Embed each chunk]
+    end
+    store[(Vector store)]
+    subgraph ask [Answer a question: POST /api/v1/chat]
+        direction LR
+        q[Question] --> agent[QA agent] --> answer[Answer]
+    end
+    embed --> store
+    agent -->|search| store
+    store -->|best chunks| agent
+```
 
-| Concern | Choice |
-|---|---|
-| Language | Python 3.12+ |
-| Package manager | [uv](https://docs.astral.sh/uv/) |
-| Agent framework | [Pydantic AI](https://ai.pydantic.dev/) |
-| API | FastAPI + Uvicorn |
-| Dependency injection | dependency-injector |
-| Config | pydantic-settings + layered YAML |
-| Database | PostgreSQL (SQLAlchemy 2.0 async + asyncpg) |
-| Cache | Redis (redis.asyncio) |
-| Vector store | In-memory (dev) / Azure AI Search (prod) |
-| Observability | Arize Phoenix + OpenInference + structlog |
-| Testing | pytest + Pydantic AI TestModel (no API calls) |
-| Linter / formatter | Ruff |
-| Type checker | mypy (strict) |
+A **chunk** is a small piece of a document. An **embedding** is a list of
+numbers that captures the meaning of a text, so a store can search by meaning.
 
----
+## Quick start (no API keys needed)
 
-## Quickstart
-
-### Prerequisites
-
-- Python 3.12+
-- [uv](https://docs.astral.sh/uv/getting-started/installation/) (install with `curl -LsSf https://astral.sh/uv/install.sh | sh`)
-- Docker (for Postgres, Redis, Phoenix)
-
-### 1. Install dependencies
+You need Python 3.12+ and [uv](https://docs.astral.sh/uv/getting-started/installation/)
+(a fast Python package manager).
 
 ```bash
+git clone https://github.com/hsahni55h/GEN-AI-launchpad.git
+cd GEN-AI-launchpad
 uv sync --all-extras
+make demo
 ```
 
-> `--all-extras` installs optional packages for Azure AI Search and MCP.
-> For a minimal install without Azure or MCP: `uv sync`
+`--all-extras` installs every optional part. To install less, see
+[Install only what you need](#install-only-what-you-need).
 
-### 2. Set up environment variables
+`make demo` starts the API on http://127.0.0.1:8000 with nothing else to
+install: a fake LLM (it answers with placeholder text), a SQLite file
+(`demo.db`) instead of Postgres, an in-app stand-in for Redis, and no login.
+In a second terminal:
+
+```bash
+curl http://127.0.0.1:8000/api/v1/ready
+
+curl -X POST http://127.0.0.1:8000/api/v1/ingest \
+  -H "Content-Type: application/json" \
+  -d '{"text": "Returns are accepted within 30 days of purchase.", "source": "refund_policy.txt"}'
+
+curl -X POST http://127.0.0.1:8000/api/v1/chat \
+  -H "Content-Type: application/json" \
+  -d '{"message": "What is the refund policy?"}'
+```
+
+The chat reply has a `conversation_id`. Send it back with the next message to
+continue the same conversation. With the fake LLM the answer is placeholder
+text; the next step makes it real.
+
+**Use a real LLM.** Copy the example settings and pick a model:
 
 ```bash
 cp .env.example .env
-```
-
-Just want to try it first? Run `make demo`. It starts the API with no API key
-and nothing else to install (fake AI, SQLite file, in-memory stores), so you
-can skip the rest of these steps.
-
-`.env.example` lists every setting with a short explanation. The copy is already
-set up for your laptop (`ENV=dev`, no API key needed to call the API). Open `.env`
-and pick a model: set `LLM__MODEL` (e.g. `openai:gpt-4o-mini` or `azure:<deployment>`)
-and put its key in `LLM__API_KEY`. `.env.example` has one example per provider.
-
-For local development with the in-memory vector store, you don't need Azure Search credentials.
-
-### 3. Start infrastructure
-
-```bash
-docker compose up -d
-```
-
-This starts:
-- **PostgreSQL** on port `5432` — conversation history
-- **Redis** on port `6379` — session cache
-- **Arize Phoenix** on port `6006` — LLM traces and observability
-
-### 4. Run database migrations
-
-```bash
-make migrate
-```
-
-### 5. Start the server
-
-```bash
+# in .env:  LLM__MODEL=openai:gpt-4o-mini   and   LLM__API_KEY=sk-...
 make run
 ```
 
-The API is now live at **http://localhost:8000**
+`make run` reads `.env` and restarts when you change code. The copied `.env`
+turns on the interactive API docs at http://localhost:8000/docs. It points at
+Postgres and Redis by default, so either start them with `make compose-up`
+(needs Docker) and run `make migrate` once, or put
+`DATABASE_URL=sqlite+aiosqlite:///./local.db` and `REDIS_URL=memory://` in
+`.env` and run `make migrate`.
 
-Browse the auto-generated API docs at **http://localhost:8000/docs**
+## Install only what you need
 
-View LLM traces at **http://localhost:6006** (set `PHOENIX__ENABLED=true` in `.env` first; tracing is off by default)
+A plain `uv sync` gives you the API, agents, RAG, chat memory, the database
+and Redis, logging and tracing, and the LLM providers OpenAI, Azure OpenAI and
+any OpenAI-compatible server (such as Ollama). Add extras for the rest:
 
----
+| I want to build... | Command |
+|---|---|
+| A simple chatbot with OpenAI or Ollama | `uv sync` |
+| ...with Claude, Gemini, Bedrock or Groq | `uv sync --extra anthropic` (or `google`, `bedrock`, `groq`) |
+| An MCP server, or agents that use outside MCP tools | `uv sync --extra mcp` |
+| A store on Azure AI Search (you finish the skeleton) | `uv sync --extra azure` |
+| Everything | `uv sync --all-extras` |
 
-## API Endpoints
+Extras can be combined: `uv sync --extra anthropic --extra mcp`. With pip:
+`pip install -e ".[anthropic,mcp]"`. `uv sync` also installs the dev tools
+(pytest, ruff, mypy); `make install` installs everything plus the git hooks.
+With pip, use `pip install --group dev` (pip 25.1 or newer).
 
-### Chat
+**Dropping a block.** Skipping an extra is enough for MCP and the extra
+providers: the code only loads them when you turn them on. To delete code too:
 
-| Method | Endpoint | Description |
-|---|---|---|
-| `POST` | `/api/v1/chat` | Send a message, get a response |
-| `POST` | `/api/v1/chat/stream` | Streaming response (SSE): text pieces, then a `done` event (or an `error` event) |
-| `POST` | `/api/v1/chat/orchestrate` | Route to the right specialist agent automatically |
-| `POST` | `/api/v1/chat/fan-out` | Send to multiple agents in parallel and combine results |
+- **MCP:** delete [`mcp/`](src/genai_template/mcp/README.md), then the
+  `MCPSettings` lines in `settings.py` and `mcp_servers` in `containers.py`.
+- **RAG (a plain chatbot):** delete [`rag/`](src/genai_template/rag/README.md),
+  `api/v1/ingest.py` and its line in `api/router.py`,
+  `services/ingestion_service.py`, `embedder` and `ingestion_service` in
+  `containers.py`, and the `search_knowledge_base` tool in `agents/qa_agent.py`.
 
-**Example — basic chat:**
+Then run `make typecheck lint test` to find anything left over (and delete
+the tests for the removed code).
+
+## Building blocks
+
+Each folder has its own README with a small example and how to change it.
+
+| Folder | What it gives you |
+|---|---|
+| [`api/`](src/genai_template/api/README.md) | The HTTP endpoints, login with API keys, error handling. |
+| [`services/`](src/genai_template/services/README.md) | The steps behind each endpoint (chat, multi-agent chat, adding documents). |
+| [`agents/`](src/genai_template/agents/README.md) | The QA agent, a router that picks an agent, and agent tools. |
+| [`rag/`](src/genai_template/rag/README.md) | Cutting documents into chunks and embedding them. |
+| [`vectorstore/`](src/genai_template/vectorstore/README.md) | Storing and searching document chunks. |
+| [`llm/`](src/genai_template/llm/README.md) | Picking the LLM from settings, with timeouts and retries. |
+| [`memory/`](src/genai_template/memory/README.md) | Saving and loading conversation history. |
+| [`prompts/`](src/genai_template/prompts/README.md) | Loading the agents' instructions from YAML files (the files live in [`prompts/`](prompts/README.md)). |
+| [`mcp/`](src/genai_template/mcp/README.md) | Using outside MCP tools, and running this app as an MCP server. |
+| [`persistence/`](src/genai_template/persistence/README.md) | The database tables and connection ([migrations how-to](src/genai_template/persistence/migrations/README.md)). |
+| [`observability/`](src/genai_template/observability/README.md) | Logs and traces. |
+
+Three files tie them together: [`settings.py`](src/genai_template/settings.py)
+(every setting), [`containers.py`](src/genai_template/containers.py) (builds
+each part and connects them; the one place to swap an implementation) and
+[`main.py`](src/genai_template/main.py) (creates the web app).
+
+### API endpoints
+
+All routes start with `/api/v1`. Outside dev mode every request except the
+health checks needs `Authorization: Bearer <key>` (see
+[api/](src/genai_template/api/README.md)).
+
+| Method and path | What it does |
+|---|---|
+| `POST /chat` | Ask the QA agent. |
+| `POST /chat/stream` | The same, sent back piece by piece (server-sent events). |
+| `POST /chat/orchestrate` | A router agent picks the best agent for the message. |
+| `POST /chat/fan-out` | Ask several agents at once and get every answer. |
+| `POST /ingest` | Add a document (plain text) to the knowledge base. |
+| `GET /ingest/sources` | List the documents in the knowledge base. |
+| `DELETE /ingest/{source}` | Remove a document. |
+| `GET /sessions` | List your conversations, newest first. |
+| `GET /sessions/{id}`, `GET /sessions/{id}/messages` | One conversation and its messages. |
+| `DELETE /sessions/{id}` | Delete a conversation. |
+| `GET /health`, `GET /ready` | Is the app up? Are the database, cache and store reachable? |
+
+## Plug in your own
+
+**LLM provider.** Set `LLM__MODEL` to `"<provider>:<model name>"` and the key
+in `LLM__API_KEY`. Any provider [pydantic-ai](https://ai.pydantic.dev/models/)
+supports works. OpenAI, Azure OpenAI and OpenAI-compatible servers need no
+extra install; for others run `uv sync --extra <name>` first.
+
 ```bash
-curl -X POST http://localhost:8000/api/v1/chat \
-  -H "Content-Type: application/json" \
-  -d '{"message": "What is the refund policy?"}'
+LLM__MODEL=openai:gpt-4o-mini                     # OpenAI
+LLM__MODEL=anthropic:claude-sonnet-4-5            # extra: anthropic
+LLM__MODEL=google-gla:gemini-2.5-flash            # extra: google
+LLM__MODEL=bedrock:anthropic.claude-3-5-sonnet-20240620-v1:0   # extra: bedrock, uses your AWS login
+LLM__MODEL=groq:llama-3.3-70b-versatile           # extra: groq
+LLM__MODEL=azure:<your deployment>                # also set LLM__AZURE_ENDPOINT
+LLM__MODEL=openai:llama3.2                        # any OpenAI-compatible server (Ollama, vLLM, ...):
+LLM__BASE_URL=http://localhost:11434/v1           #   also set its address
 ```
 
-The reply has a `conversation_id`. Send it back with the next message to
-continue the same conversation:
-`{"message": "And for sale items?", "conversation_id": "<id from the reply>"}`.
-Unknown fields are rejected with a 422, so a typo can't be silently ignored.
+Use `LLM__API_KEY` rather than the provider's own variable (such as
+`OPENAI_API_KEY`): the provider's variable is only read from the real
+environment, not from `.env`. [`.env.example`](.env.example) has a full
+example for each provider. Embeddings work the same way with
+`EMBEDDING__MODEL` and reuse the LLM's key when both use the same provider
+(see [rag/](src/genai_template/rag/README.md)).
 
-**Example — orchestrated (router picks the right agent):**
-```bash
-curl -X POST http://localhost:8000/api/v1/chat/orchestrate \
-  -H "Content-Type: application/json" \
-  -d '{"message": "I need help with my invoice", "fallback_agent": "qa"}'
-```
+**Database.** Any database SQLAlchemy supports with an async driver. Postgres
+(the default) and SQLite are the ones tested: set `DATABASE_URL`, then run
+`make migrate`. See [persistence/](src/genai_template/persistence/README.md).
 
-### RAG — Ingest Documents
+**Vector store.** `in_memory` (the default) works with no setup but matches
+words, not meaning, and forgets everything on restart. `azure_search` is an
+example skeleton: choosing it stops with the steps to finish it. To use
+another store (for example pgvector or a hosted vector database), write a
+class with the methods in
+[`vectorstore/base.py`](src/genai_template/vectorstore/base.py) and select it
+in `containers.py`; the [vectorstore README](src/genai_template/vectorstore/README.md)
+shows how.
 
-| Method | Endpoint | Description |
-|---|---|---|
-| `POST` | `/api/v1/ingest` | Ingest text into the knowledge base |
-| `DELETE` | `/api/v1/ingest/{source}` | Remove a document from the knowledge base |
-| `GET` | `/api/v1/ingest/sources` | List all ingested document sources |
-
-**Example — ingest a document, then ask about it:**
-```bash
-# 1. Ingest
-curl -X POST http://localhost:8000/api/v1/ingest \
-  -H "Content-Type: application/json" \
-  -d '{
-    "text": "Our refund policy allows returns within 30 days of purchase...",
-    "source": "refund_policy.txt"
-  }'
-
-# 2. Ask
-curl -X POST http://localhost:8000/api/v1/chat \
-  -H "Content-Type: application/json" \
-  -d '{"message": "What is the refund policy?"}'
-```
-
-### Sessions
-
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` | `/api/v1/sessions` | List your conversations, newest first (`?limit=20&offset=0`) |
-| `GET` | `/api/v1/sessions/{id}` | One conversation |
-| `GET` | `/api/v1/sessions/{id}/messages` | Its messages, oldest first |
-| `DELETE` | `/api/v1/sessions/{id}` | Delete a session and its history |
-
-### Health
-
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` | `/api/v1/health` | Basic liveness check (load balancer probe) |
-| `GET` | `/api/v1/ready` | Readiness check: DB, Redis and vector store; 503 names what failed |
-
----
+**Agents, tools and prompts.** Copy the QA agent to make your own, and
+register it in `containers.py`; the router and the API pick it up. See
+[agents/](src/genai_template/agents/README.md) and
+[prompts/](src/genai_template/prompts/README.md).
 
 ## Configuration
 
-All settings come from environment variables. Every setting has a default in
-`src/genai_template/settings.py`, and one rule decides who wins:
-
-**environment variable > `.env` file (in the project root) > default in code.**
-
-Names are `SECTION__SETTING` in capitals, e.g. `LLM__MODEL` or `API__PORT`.
-Well-known short names such as `DATABASE_URL` and `REDIS_URL`
-also work. See `.env.example` for the full list. `ENV` is `dev` or `prod`
-(`test` is used by the automated tests).
-
-### Switch the LLM Provider
-
-Set `LLM__MODEL` to pydantic-ai's `"<provider>:<model name>"` string and put the
-key in `LLM__API_KEY`. Any provider pydantic-ai supports works; see
-`src/genai_template/llm/factory.py` and `.env.example` for every example.
-
-```bash
-LLM__MODEL=openai:gpt-4o-mini                 # OpenAI
-LLM__MODEL=azure:gpt-4o                       # Azure OpenAI: also set LLM__AZURE_ENDPOINT
-LLM__MODEL=anthropic:claude-sonnet-4-5        # needs: uv sync --extra anthropic
-LLM__MODEL=google-gla:gemini-2.5-flash        # needs: uv sync --extra google
-LLM__MODEL=bedrock:anthropic.claude-3-5-sonnet-20240620-v1:0   # needs: uv sync --extra bedrock
-LLM__MODEL=openai:llama3.2                    # Ollama: also set LLM__BASE_URL=http://localhost:11434/v1
-LLM__MODEL=test                               # fake offline model, no key
-```
-
-### Switch the Vector Store
-
-```bash
-VECTOR_STORE__PROVIDER=in_memory      # default — keyword search, no external service needed
-# VECTOR_STORE__PROVIDER=azure_search  # not built yet — see vectorstore/azure_search.py
-```
-
-### Switch the Embedding Provider
-
-```bash
-EMBEDDING__MODEL=fake                                # dev — zero vectors, no API calls
-# EMBEDDING__MODEL=openai:text-embedding-3-small     # reuses LLM__API_KEY when LLM__MODEL is openai too
-# EMBEDDING__MODEL=azure:<embedding deployment>      # reuses the LLM's Azure settings
-```
-
-For local development you can use `VECTOR_STORE__PROVIDER=in_memory` with `EMBEDDING__MODEL=fake` — the in-memory store uses keyword scoring so embeddings aren't needed.
-
----
-
-## How-To Guides
-
-### Add a New Specialist Agent
-
-Adding a new agent takes 4 steps. Everything else (routing, fan-out, API) updates automatically.
-The full step-by-step guide (with code samples) lives in the top-of-file docstring in
-`src/genai_template/containers.py` — that's the authoritative copy, since most of the
-steps are edits made in that file. In short: describe the agent's intent, write its
-factory function, register both under the same key, done.
-
-### Add a System Prompt
-
-Create a YAML file in `prompts/system/`:
-
-```yaml
-# prompts/system/billing_agent.yaml
-name: system/billing_agent
-version: v1
-template: |
-  You are a billing assistant for {{ company_name }}.
-  You help customers with invoices, payments, and subscription questions.
-  Always verify the invoice ID before making any changes.
-model_hints:
-  temperature: 0.1
-  max_tokens: 1024
-metadata:
-  author: your-name
-  description: System prompt for the billing agent
-  tags: [billing, v1]
-```
-
-Load it in your agent:
-```python
-prompt = await ctx.deps.prompt_store.get("system/billing_agent")
-rendered = prompt.render(company_name="Acme Corp")
-```
-
-Prompts support Jinja2 templating. Increment `version` when making changes — the store always serves the latest.
-
-### Add a Tool to an Agent
-
-```python
-# src/genai_template/agents/tools/invoice_tool.py
-from pydantic_ai import RunContext
-from genai_template.agents.base import AgentDeps
-
-
-async def get_invoice(ctx: RunContext[AgentDeps], invoice_id: str) -> dict:
-    """Retrieve invoice details by ID. The docstring is the tool description shown to the LLM."""
-    # Use ctx.deps to access vector_store, conversation_manager, etc.
-    result = await ctx.deps.vector_store.search(f"invoice {invoice_id}", top_k=1)
-    return {"invoice_id": invoice_id, "details": result}
-
-
-# Register on your agent:
-agent.tool(get_invoice)
-```
-
-### Swap the Vector Store
-
-1. Implement the `VectorStore` protocol from `src/genai_template/vectorstore/base.py`:
-```python
-class YourVectorStore:
-    async def search(
-        self, query: str, top_k: int = 5, filters: dict | None = None
-    ) -> list[SearchResult]: ...
-    async def upsert(self, documents: list[dict]) -> list[str]: ...
-    async def delete(self, ids: list[str]) -> None: ...
-    async def delete_by_source(self, source: str, *, keep_ids: Collection[str] = ()) -> int: ...
-    async def list_sources(self) -> list[str]: ...
-    async def ping(self) -> None: ...
-```
-
-2. Add its name to `VectorStoreSettings.provider` in `settings.py`, and a branch in
-   `_build_vector_store()` in `containers.py`. For example, if you added a Qdrant store:
-```python
-elif s.provider == "qdrant":
-    from genai_template.vectorstore.qdrant import QdrantStore
-    return QdrantStore(settings=s)
-```
-
-3. Set `VECTOR_STORE__PROVIDER=<your_store>` in your `.env`.
-
----
-
-## RAG Pipeline
-
-The RAG (Retrieval-Augmented Generation) pipeline lets your agents answer questions about your own documents.
-
-```
-Your Document
-    │
-    ▼
-POST /api/v1/ingest
-    │
-    ├── 1. Chunker      — splits text into overlapping pieces
-    ├── 2. Embedder     — converts each chunk to a vector
-    └── 3. Vector Store — stores chunks + vectors + metadata
-                              │
-                              ▼
-                    POST /api/v1/chat
-                         │
-                         ▼
-                    QA Agent calls search_knowledge_base()
-                         │
-                         ▼
-                    Vector Store returns top-K relevant chunks
-                         │
-                         ▼
-                    LLM answers using the retrieved context
-```
-
-### Chunking Strategies
-
-Two strategies are available via the `chunk_strategy` field on the ingest request:
-
-- `"fixed"` (default) — splits every N characters with overlap. Reliable for any document type.
-- `"paragraph"` — splits on double newlines. Better for articles, policies, and prose.
-
-```bash
-# Ingest with paragraph chunking and custom chunk size
-curl -X POST http://localhost:8000/api/v1/ingest \
-  -H "Content-Type: application/json" \
-  -d '{
-    "text": "...",
-    "source": "policy.txt",
-    "chunk_strategy": "paragraph",
-    "chunk_size": 800
-  }'
-```
-
-### Adding More File Types
-
-The API only accepts plain text. There is no endpoint that reads a file from the server's disk by path, because that would let a caller read any file the server can see. To ingest a PDF, DOCX or other file, extract its text on your side and send it to `POST /api/v1/ingest`.
-
----
-
-## Multi-Agent Orchestration
-
-The orchestration layer lets you run several specialist agents behind a single API endpoint. A router agent (backed by an LLM) reads the user's message and decides which specialist should handle it.
-
-### How It Works
-
-```
-User message
-    │
-    ▼
-RouterAgent  — "This is a billing question"
-    │
-    ▼
-BillingAgent — answers the question
-    │
-    ▼
-Response returned to user
-```
-
-For `/chat/fan-out`, the message is sent to multiple agents in parallel and all responses are returned:
-
-```
-User message
-    ├── QA Agent      → answer 1
-    ├── BillingAgent  → answer 2   (all running at the same time)
-    └── SupportAgent  → answer 3
-             │
-             ▼
-    All results returned together
-```
-
----
-
-## MCP Integration
-
-[MCP (Model Context Protocol)](https://modelcontextprotocol.io/) lets your agents use external tools, and lets external clients (like Claude Desktop) talk to this app.
-
-### Use External MCP Servers (Agent Gets New Tools)
-
-Enable in `.env` (the server list is JSON):
-
-```bash
-MCP__ENABLED=true
-MCP__CLIENT_SERVERS='[
-  {"name": "filesystem", "transport": "stdio", "command": "npx",
-   "args": ["-y", "@modelcontextprotocol/server-filesystem", "/path/to/your/data"]},
-  {"name": "github", "transport": "stdio", "command": "npx",
-   "args": ["-y", "@modelcontextprotocol/server-github"],
-   "env": {"GITHUB_TOKEN": "your-github-token"}}
-]'
-```
-
-Once enabled, agents automatically get the MCP server's tools — no code changes needed.
-
-### Expose This App as an MCP Server (Claude Desktop Integration)
-
-Run the MCP server:
-
-```bash
-# stdio mode (for Claude Desktop)
-python -m genai_template.mcp.server
-
-# HTTP mode (for shared team access)
-python -m genai_template.mcp.server --transport http --port 8001
-```
-
-Add to `claude_desktop_config.json`:
-
-```json
-{
-  "mcpServers": {
-    "genai-template": {
-      "command": "python",
-      "args": ["-m", "genai_template.mcp.server"],
-      "env": {
-        "LLM__MODEL": "openai:gpt-4o-mini",
-        "LLM__API_KEY": "sk-..."
-      }
-    }
-  }
-}
-```
-
-The MCP server exposes a `chat` tool and a `search_knowledge_base` tool, plus a `conversation://` resource for reading history.
-
----
-
-## Memory and Conversation History
-
-Every chat session is automatically persisted. The memory layer has two levels:
-
-- **Redis** — stores the last N messages in memory for fast access (how many: `MEMORY__HISTORY_LIMIT`, default 50, the same number the model is sent). Sessions expire after `REDIS__SESSION_TTL_SECONDS` (default: 30 minutes).
-- **PostgreSQL** — stores the full conversation history durably. Survives restarts.
-
-When a new message comes in, the ConversationManager loads recent messages from Redis (fast), and falls back to Postgres if the session isn't cached.
-
-```bash
-REDIS__SESSION_TTL_SECONDS=1800   # 30 minutes
-MEMORY__HISTORY_LIMIT=50          # newest messages sent to the model (and cached); 50 is just an example
-```
-
----
-
-## Observability
-
-### Traces (Arize Phoenix)
-
-Open **http://localhost:6006** after starting Docker.
-
-Every LLM call, tool execution, database query, and HTTP request is traced automatically. You can see exactly what your agent called, with what arguments, and how long it took.
-
-### Structured Logs
-
-Logs are JSON in production and human-readable in development. Every log line includes `request_id`, `conversation_id`, and trace correlation IDs so you can jump from a log line directly to the relevant trace.
-
-```bash
-# Development logs look like:
-[2024-01-01 12:00:00] INFO  chat_service  Starting chat  session_id=abc123
-[2024-01-01 12:00:01] INFO  qa_agent      Tool called    tool=search_knowledge_base query="refund policy"
-[2024-01-01 12:00:02] INFO  chat_service  Chat complete  duration_ms=1240
-```
-
----
-
-## Testing
-
-```bash
-# Run all tests
-make test
-
-# Run with HTML coverage report
-uv run pytest --cov=src --cov-report=html
-# Open htmlcov/index.html to view
-
-# Run a specific test file
-uv run pytest tests/unit/test_qa_agent.py -v
-```
-
-### Key Patterns
-
-**TestModel** replaces the LLM with a deterministic fake — no API key needed, tests run instantly:
-
-```python
-from pydantic_ai.models.test import TestModel
-
-
-def test_agent_returns_structured_output():
-    agent = create_qa_agent(model=TestModel())
-    result = agent.run_sync("What is the policy?", deps=fake_deps)
-    assert isinstance(result.data, QAResponse)
-```
-
-**DI overrides** let you swap any component for a fake in tests:
-
-```python
-# In conftest.py
-container.vector_store.override(providers.Object(FakeVectorStore()))
-container.redis_client.override(providers.Object(fakeredis.FakeRedis()))
-```
-
----
-
-## Development Commands
-
-```bash
-make install       # Install all dependencies
-make run           # Start dev server with hot reload (http://localhost:8000)
-make demo          # Run the API with no keys or services (fake AI, SQLite)
-make test          # Run tests with coverage
-make lint          # Check code with ruff
-make fmt           # Auto-format code (ruff)
-make typecheck     # Run mypy strict type checking
-make migrate       # Apply database migrations
-make migration     # Create a new migration (usage: make migration msg="add users table")
-make compose-up    # Start Postgres + Redis + Phoenix
-make compose-down  # Stop infrastructure
-make compose-logs  # Tail Docker logs
-make pre-commit    # Run all pre-commit hooks
-make clean         # Remove build artifacts and caches
-make help          # Show all commands
-```
-
----
-
-## Deployment
-
-### Environment Variables (Required in Production)
-
-| Variable | Description |
+All settings come from environment variables, with defaults in
+[`settings.py`](src/genai_template/settings.py). The order is:
+**environment variable > `.env` file > default in code.** Names are
+`SECTION__SETTING` with two underscores, for example `LLM__MODEL`; a few
+well-known short names also work (`DATABASE_URL`, `REDIS_URL`,
+`AZURE_SEARCH_ENDPOINT`, `PHOENIX_COLLECTOR_ENDPOINT`). Every setting is listed
+and explained in [`.env.example`](.env.example).
+
+`ENV` is `dev` (your laptop) or `prod` (the default, so a forgotten setting
+never leaves a server in laptop mode). Settings worth knowing:
+
+| Setting | What it does |
 |---|---|
-| `ENV` | Environment name: `dev` or `prod` (default `prod`) |
-| `DATABASE_URL` | PostgreSQL connection string |
-| `REDIS_URL` | Redis connection string |
-| `LLM__MODEL` | The model, e.g. `azure:gpt-4o` or `openai:gpt-4o-mini` |
-| `LLM__API_KEY` | The key for that model's provider |
-| `LLM__AZURE_ENDPOINT` | Azure OpenAI resource URL (only for `azure:` models) |
-| `AZURE_SEARCH_ENDPOINT` | Azure AI Search endpoint (if using Azure Search) |
-| `AZURE_SEARCH_API_KEY` | Azure AI Search API key |
-| `PHOENIX__ENABLED` | `true` to send traces to Phoenix (off by default) |
-| `PHOENIX_COLLECTOR_ENDPOINT` | OTLP endpoint for traces (e.g. `http://phoenix:6006/v1/traces`) |
+| `AUTH__MODE`, `AUTH__API_KEYS` | `api_key` (default) needs a key on every request; `dev` needs none and is only allowed when `ENV=dev`. |
+| `MEMORY__HISTORY_LIMIT` | How many of the newest messages are sent to the LLM (default 50). |
+| `VECTOR_STORE__SEARCH_TOP_K` | The most results one search may return (default 20). |
+| `API__DEBUG` | Turns on the `/docs` and `/redoc` pages. Keep it off in production. |
+| `API__CORS_ORIGINS`, `API__CORS_ALLOW_CREDENTIALS` | Which web pages may call the API from a browser, and whether browsers may send cookies (off; login uses the header). |
+| `PROMPT_STORE__HOT_RELOAD` | Re-read prompt files when you edit them. Dev only: it needs `watchdog` from the dev dependencies, which the Docker image doesn't include. |
+| `PHOENIX__ENABLED` | Send traces to Arize Phoenix (`make compose-up` starts it on http://localhost:6006). |
 
-### Docker
+## Running in production
+
+The [`Dockerfile`](Dockerfile) builds a small image that runs the app with
+gunicorn as a normal (non-root) user:
 
 ```bash
-# Build
 docker build -t genai-template .
-
-# Create the database tables, then run
-docker run --rm --env-file .env genai-template alembic upgrade head
+docker run --rm --env-file .env genai-template alembic upgrade head   # create the tables
 docker run -p 8000:8000 --env-file .env genai-template
 ```
 
-Or run the API with Postgres and Redis in one go (migrations run on start):
+`docker compose --profile full up -d --build` runs the API together with
+Postgres, Redis and Phoenix, and creates the tables for you.
 
-```bash
-docker compose --profile full up -d --build
+For a real deployment, set settings as environment variables or secrets on
+your platform (the end of `.env.example` lists them): `ENV=prod`,
+`AUTH__MODE=api_key` with `AUTH__API_KEYS`, a real LLM, a real Postgres
+(`DATABASE_URL`) and Redis (`REDIS_URL`). Run `alembic upgrade head` before
+each new version starts.
+
+Be honest with yourself about the vector store: the only finished one,
+`in_memory`, lives inside one process. Keep one worker (the image's default,
+`WEB_CONCURRENCY=1`) while you use it. To run several workers or servers,
+first plug in a shared store (see [Plug in your own](#plug-in-your-own)).
+Conversations are already shared, because they live in Postgres and Redis.
+
+## Kept simple on purpose
+
+These are choices that keep the code easy to read. Change them when your app
+needs it.
+
+- **Memory is a window.** The LLM sees the newest 50 messages of a
+  conversation, trimmed further to fit a token budget. Change the number with
+  `MEMORY__HISTORY_LIMIT`. Older messages stay in the database. Redis only
+  caches recent messages to make reads fast; if it is down, chat reads from
+  the database (see [memory/](src/genai_template/memory/README.md)).
+  Summarising old messages is built in but switched off; see the
+  commented-out call in
+  [`services/chat_service.py`](src/genai_template/services/chat_service.py).
+- **One knowledge base for everyone.** Every user searches the same
+  documents. To keep documents per user or per team, store an owner with each
+  chunk and filter searches by it.
+- **The MCP server is its own process.** With the `in_memory` store its
+  knowledge base is separate from the API's, so it doesn't see documents
+  added through the HTTP API. Use a shared store for that. Its `chat` tool
+  saves conversations as one user (`MCP__SERVER_USER_ID`), in the same
+  database and Redis as the API (see [mcp/](src/genai_template/mcp/README.md)).
+- **Rate limits are not passed on.** When the LLM provider still says "too
+  many requests" after the retries, the API answers 429, but without the
+  provider's `Retry-After` header.
+- **App metrics are a placeholder.** Traces already show timings;
+  [`observability/metrics.py`](src/genai_template/observability/metrics.py)
+  is where you could add counters.
+- **Text only.** `POST /ingest` takes plain text. Extract text from PDFs or
+  other files on your side first.
+
+## Project layout
+
+```text
+src/genai_template/   the app: one folder per building block (see the table above)
+  main.py             creates the FastAPI app
+  containers.py       builds every part and connects them
+  settings.py         all settings
+prompts/              the agents' instructions (YAML files)
+tests/                unit/ (single parts) and integration/ (full HTTP calls)
+.env.example          every setting, explained; copy it to .env
+docker-compose.yml    Postgres, Redis and Phoenix for local development
+Dockerfile            the production image
+Makefile              the commands below
 ```
 
-### Infrastructure Requirements
-
-- **PostgreSQL 16+** — conversation history and prompt overrides
-- **Redis 7+** — session cache
-- **A vector store** — `in_memory` works today; `azure_search` is a skeleton you finish first
-- **Arize Phoenix** or any OTLP-compatible collector
-
-### Scaling
-
-The app is stateless — scale horizontally behind a load balancer. Session state lives in Redis so any instance can serve any user.
+## Development commands
 
 ```bash
-# Production: run with gunicorn
-gunicorn "genai_template.main:create_app()" \
-  -w 4 \
-  -k uvicorn.workers.UvicornWorker \
-  --bind 0.0.0.0:8000
+make install      # install everything, plus the git pre-commit hooks
+make demo         # run the API with no keys or services
+make run          # run the API with your .env, restarting on code changes
+make test         # run the tests (no API keys or Docker needed)
+make lint         # check the code with ruff
+make fmt          # format the code
+make typecheck    # check types with mypy (strict)
+make pre-commit   # run every check that runs before a commit
+make migrate      # create or update the database tables
+make migration msg="add users table"   # write a new migration
+make compose-up   # start Postgres, Redis and Phoenix (compose-down stops them)
+make help         # list all commands
 ```
 
-Tune `DATABASE__POOL_SIZE` and `DATABASE__MAX_OVERFLOW` to match your worker count (see the production section of `.env.example`).
-
----
+Want to help or change something? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

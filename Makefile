@@ -1,6 +1,6 @@
 .PHONY: install run demo test lint fmt typecheck migrate compose-up compose-down clean pre-commit
 
-# ─── Development ───────────────────────────────────────────────────────────────
+# Development
 
 install:  ## Install all dependencies (including dev) and git hooks
 	uv sync --all-extras
@@ -25,7 +25,7 @@ demo:  ## Run the API with no keys or services (fake AI, SQLite, in-memory store
 	$(DEMO_ENV) uv run alembic upgrade head
 	$(DEMO_ENV) uv run uvicorn --factory genai_template.main:create_app --host 127.0.0.1 --port 8000
 
-# ─── Quality ───────────────────────────────────────────────────────────────────
+# Quality
 
 test:  ## Run all tests
 	uv run pytest --cov=src --cov-report=term-missing
@@ -43,7 +43,7 @@ typecheck:  ## Run mypy strict type checking
 pre-commit:  ## Run pre-commit hooks on all files
 	uv run pre-commit run --all-files
 
-# ─── Database ──────────────────────────────────────────────────────────────────
+# Database
 
 migrate:  ## Create/update the database tables (uses DATABASE_URL)
 	uv run alembic upgrade head
@@ -51,7 +51,7 @@ migrate:  ## Create/update the database tables (uses DATABASE_URL)
 migration:  ## Create a new alembic migration (usage: make migration msg="add users table")
 	uv run alembic revision --autogenerate -m "$(msg)"
 
-# ─── Docker ────────────────────────────────────────────────────────────────────
+# Docker
 
 compose-up:  ## Start all infrastructure services
 	docker compose up -d
@@ -62,7 +62,7 @@ compose-down:  ## Stop all infrastructure services
 compose-logs:  ## Tail logs from all services
 	docker compose logs -f
 
-# ─── Cleanup ───────────────────────────────────────────────────────────────────
+# Cleanup
 
 clean:  ## Remove build artifacts and caches
 	find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
