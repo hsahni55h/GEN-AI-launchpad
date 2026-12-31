@@ -12,7 +12,7 @@ dependencies = [
     # The agent framework. "slim" with only the [openai] extra keeps the default
     # install small; it covers OpenAI, Azure OpenAI and any OpenAI-compatible
     # server (Ollama, vLLM, LM Studio, ...). Other providers are extras below.
-    "pydantic-ai-slim[openai]>=1.0,<2",
+    "pydantic-ai-slim[openai]>=1.107,<2",
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.32.0",
     "gunicorn>=23.0.0",
@@ -41,10 +41,10 @@ dependencies = [
 # Extra AI providers. The default install already covers OpenAI, Azure OpenAI
 # and OpenAI-compatible servers. To use another provider, install its extra,
 # e.g. `uv sync --extra anthropic`, then set LLM__MODEL (see .env.example).
-anthropic = ["pydantic-ai-slim[anthropic]>=1.0,<2"]
-google = ["pydantic-ai-slim[google]>=1.0,<2"]       # Gemini API and Vertex AI
-bedrock = ["pydantic-ai-slim[bedrock]>=1.0,<2"]     # AWS Bedrock
-groq = ["pydantic-ai-slim[groq]>=1.0,<2"]
+anthropic = ["pydantic-ai-slim[anthropic]>=1.107,<2"]
+google = ["pydantic-ai-slim[google]>=1.107,<2"]     # Gemini API and Vertex AI
+bedrock = ["pydantic-ai-slim[bedrock]>=1.107,<2"]   # AWS Bedrock
+groq = ["pydantic-ai-slim[groq]>=1.107,<2"]
 azure = [
     "azure-search-documents>=11.6.0",
     "azure-identity>=1.19.0",
@@ -53,11 +53,11 @@ azure = [
 # or to connect the agents to outside MCP servers.
 # Install with: uv sync --extra mcp
 mcp = [
-    "pydantic-ai-slim[mcp]>=1.0,<2",
+    "pydantic-ai-slim[mcp]>=1.107,<2",
 ]
 # Install everything: uv sync --all-extras
 all = [
-    "pydantic-ai-slim[anthropic,google,bedrock,groq,mcp]>=1.0,<2",
+    "pydantic-ai-slim[anthropic,google,bedrock,groq,mcp]>=1.107,<2",
     "azure-search-documents>=11.6.0",
     "azure-identity>=1.19.0",
 ]

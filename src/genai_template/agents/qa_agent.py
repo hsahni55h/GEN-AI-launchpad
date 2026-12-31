@@ -86,8 +86,7 @@ def create_qa_agent(
         model,
         output_type=QAAnswer,
         toolsets=mcp_servers or [],
-        tool_retries=2,
-        output_retries=2,
+        retries={"tools": 2, "output": 2},
     )
 
     if mcp_servers:

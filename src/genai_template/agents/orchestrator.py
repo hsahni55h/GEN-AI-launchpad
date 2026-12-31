@@ -161,8 +161,7 @@ You must always return a valid classification — never refuse to route.
         _fake_router_model(model, agent_registry) or model,
         output_type=IntentClassification,
         instructions=system_prompt,
-        tool_retries=2,
-        output_retries=2,
+        retries={"tools": 2, "output": 2},
     )
 
     logger.info("Router agent created", registered_agents=list(agent_registry.keys()))

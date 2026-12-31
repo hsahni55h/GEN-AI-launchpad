@@ -55,6 +55,21 @@ def _add_otel_context(logger: WrappedLogger, method_name: str, event_dict: Event
     return event_dict
 
 
+def _dev_exception_formatter() -> structlog.typing.ExceptionRenderer:
+    """Pick how dev logs draw a traceback.
+
+    When `rich` (a library for pretty terminal output) is installed,
+    structlog draws coloured tracebacks with every local variable. We keep
+    the colours but leave the variables out: they can hold secrets such as
+    API keys, and drawing large objects can take a very long time. Without
+    rich, structlog's plain traceback is used.
+    """
+    default = structlog.dev.default_exception_formatter
+    if isinstance(default, structlog.dev.RichTracebackFormatter):
+        return structlog.dev.RichTracebackFormatter(show_locals=False)
+    return default
+
+
 def setup_logging(settings: Settings, stream: TextIO | None = None) -> None:
     """Set up logging for the whole app. Call once at startup.
 
@@ -89,7 +104,9 @@ def setup_logging(settings: Settings, stream: TextIO | None = None) -> None:
     # format_exc_info turns the exception into a text field for the JSON line.
     render_steps: list[structlog.types.Processor]
     if is_dev:
-        render_steps = [structlog.dev.ConsoleRenderer()]
+        render_steps = [
+            structlog.dev.ConsoleRenderer(exception_formatter=_dev_exception_formatter())
+        ]
     else:
         render_steps = [structlog.processors.format_exc_info, structlog.processors.JSONRenderer()]
 
