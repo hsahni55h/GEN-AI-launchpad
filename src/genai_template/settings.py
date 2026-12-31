@@ -20,7 +20,7 @@ HOW VARIABLES ARE NAMED
 Settings are grouped in sections (llm, database, auth, ...). The variable name
 is the section name, two underscores, then the setting name, all in capitals:
 
-    LLM__PROVIDER=openai          ->  settings.llm.provider
+    LLM__MODEL=openai:gpt-4o      ->  settings.llm.model
     API__PORT=9000                ->  settings.api.port
     AUTH__MODE=dev                ->  settings.auth.mode
 
@@ -30,10 +30,15 @@ API__CORS_ORIGINS='["http://localhost:3000"]'.
 A few well-known short names also work, because most tools and tutorials use
 them. Each one is just another name for one setting (see SHORT_NAMES below):
 
-    OPENAI_API_KEY  is the same as  LLM__OPENAI_API_KEY
     DATABASE_URL    is the same as  DATABASE__URL
+    REDIS_URL       is the same as  REDIS__URL
 
 If both names are set in the same place, the long name wins.
+
+AI provider keys are the exception: put the key in LLM__API_KEY. A provider's
+own variable (OPENAI_API_KEY, ANTHROPIC_API_KEY, ...) also works, but only as a
+real environment variable, because the provider reads it itself and the app
+does not copy it out of .env (see llm/factory.py).
 
 ENVIRONMENTS
 ───────────────────────────────────────────────────────────────────────────────
@@ -69,13 +74,6 @@ ENV_FILE = PROJECT_ROOT / ".env"
 
 # Familiar short variable names, and the long name each one stands for.
 SHORT_NAMES: dict[str, str] = {
-    "OPENAI_API_KEY": "LLM__OPENAI_API_KEY",
-    "OPENAI_BASE_URL": "LLM__OPENAI_BASE_URL",
-    "ANTHROPIC_API_KEY": "LLM__ANTHROPIC_API_KEY",
-    "AZURE_OPENAI_ENDPOINT": "LLM__AZURE_OPENAI_ENDPOINT",
-    "AZURE_OPENAI_API_KEY": "LLM__AZURE_OPENAI_API_KEY",
-    "AZURE_OPENAI_API_VERSION": "LLM__AZURE_OPENAI_API_VERSION",
-    "AZURE_OPENAI_DEPLOYMENT": "LLM__AZURE_OPENAI_DEPLOYMENT",
     "AZURE_SEARCH_ENDPOINT": "VECTOR_STORE__AZURE_SEARCH_ENDPOINT",
     "AZURE_SEARCH_API_KEY": "VECTOR_STORE__AZURE_SEARCH_API_KEY",
     "DATABASE_URL": "DATABASE__URL",
@@ -111,15 +109,25 @@ class APISettings(BaseModel):
 class LLMSettings(BaseModel):
     """The large language model (LLM) the agents talk to. Variables start with LLM__.
 
-    Only the API key for the provider you picked is needed. The "test"
-    provider needs no key at all (see llm/factory.py).
+    Pick the model with LLM__MODEL as "<provider>:<model name>", for example
+    "openai:gpt-4o", "azure:my-gpt4o-deployment", "anthropic:claude-sonnet-4-5"
+    or "test" (a fake offline model, no key needed). llm/factory.py explains
+    every option and how to add a provider.
     """
 
-    # Which model provider to use: azure_openai, openai, anthropic, or test
-    # (a fake offline model for demos and tests, no key needed).
-    provider: Literal["azure_openai", "openai", "anthropic", "test"] = "azure_openai"
-    # Model name (for Azure this is usually the same as the deployment).
-    model_name: str = "gpt-4o"
+    # "<provider>:<model name>" (pydantic-ai's model string), or "test".
+    model: str = "openai:gpt-4o"
+    # The provider's API key. Empty = the provider reads its own usual
+    # environment variable (OPENAI_API_KEY, ANTHROPIC_API_KEY, GOOGLE_API_KEY, ...).
+    api_key: str = ""
+    # Address of an OpenAI-compatible server (Ollama, vLLM, LM Studio, ...).
+    # Only used with "openai:" models. Empty = the real OpenAI API.
+    base_url: str = ""
+    # Azure OpenAI only (models written "azure:<deployment name>").
+    # Your resource address, e.g. https://my-resource.openai.azure.com
+    azure_endpoint: str = ""
+    azure_api_version: str = "2024-12-01-preview"
+
     # 0 = always the same answer, higher = more varied answers.
     temperature: float = 0.1
     # Longest answer the model may write, in tokens.
@@ -128,22 +136,6 @@ class LLMSettings(BaseModel):
     timeout: int = 60
     # How many times to retry a failed model call.
     max_retries: int = 3
-
-    # Azure OpenAI. Short names: AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_API_KEY, ...
-    azure_openai_endpoint: str = ""
-    azure_openai_api_key: str = ""
-    azure_openai_api_version: str = "2024-12-01-preview"
-    azure_openai_deployment: str = ""
-
-    # OpenAI. Short name: OPENAI_API_KEY.
-    openai_api_key: str = ""
-    # Address of an OpenAI-compatible server (Ollama, vLLM, LM Studio, ...),
-    # used by the openai provider. Empty = the real OpenAI API.
-    # Short name: OPENAI_BASE_URL.
-    openai_base_url: str = ""
-
-    # Anthropic. Short name: ANTHROPIC_API_KEY.
-    anthropic_api_key: str = ""
 
 
 class DatabaseSettings(BaseModel):
@@ -228,30 +220,31 @@ class PromptStoreSettings(BaseModel):
 class EmbeddingSettings(BaseModel):
     """The model that turns text into vectors for search. Variables start with EMBEDDING__.
 
-    provider:
-      fake         - no real model; returns zeros. Free and offline (default).
-      openai       - OpenAI embeddings API.
-      azure_openai - an Azure OpenAI embedding deployment.
+    model:
+      fake                                  - no real model; returns zeros. Free
+                                              and offline (default).
+      openai:text-embedding-3-small         - OpenAI.
+      azure:<embedding deployment name>     - Azure OpenAI.
+      google-gla:gemini-embedding-001       - Google (needs the google extra).
+      bedrock:amazon.titan-embed-text-v2:0  - AWS Bedrock (needs the bedrock extra).
 
-    The API key and endpoint fields are optional: if left empty they are copied
-    from the LLM section, so one OPENAI_API_KEY (or AZURE_OPENAI_*) is enough.
+    The key, base URL and Azure fields are optional: if left empty and the
+    embedding model uses the same provider as LLM__MODEL, they are copied from
+    the LLM section, so one LLM__API_KEY is enough.
     """
 
-    provider: Literal["fake", "openai", "azure_openai"] = "fake"
-    # Embedding model name (openai provider).
-    model: str = "text-embedding-3-small"
+    # "fake" or "<provider>:<model name>" (pydantic-ai's embedding model string).
+    model: str = "fake"
     # Length of each vector. Must match the model.
     dimensions: int = 1536
     # Texts sent per API call. Bigger = fewer calls but more memory.
     batch_size: int = 100
-    # Azure OpenAI embedding deployment name (not the chat model deployment).
-    azure_deployment: str = ""
 
-    # Leave empty to reuse the LLM section's values.
-    openai_api_key: str = ""
-    azure_openai_endpoint: str = ""
-    azure_openai_api_key: str = ""
-    azure_openai_api_version: str = "2024-12-01-preview"
+    # Leave empty to reuse the LLM section's values (same provider only).
+    api_key: str = ""
+    base_url: str = ""
+    azure_endpoint: str = ""
+    azure_api_version: str = ""
 
 
 class AuthSettings(BaseModel):
@@ -278,7 +271,7 @@ class AuthSettings(BaseModel):
 
 
 def _add_long_names(env_vars: Mapping[str, str | None]) -> dict[str, str | None]:
-    """Copy each short name's value (e.g. OPENAI_API_KEY) to its long name.
+    """Copy each short name's value (e.g. DATABASE_URL) to its long name.
 
     The long name keeps its own value if it is already set. Names are compared
     in lower case because that is how pydantic-settings stores them.
@@ -326,7 +319,7 @@ class Settings(BaseSettings):
     ) -> tuple[PydanticBaseSettingsSource, ...]:
         """Say where settings come from, highest priority first.
 
-        Before reading, the short names (OPENAI_API_KEY, ...) are translated to
+        Before reading, the short names (DATABASE_URL, ...) are translated to
         their long names, separately for the environment and for .env, so the
         normal rule "environment beats .env" also holds for short names.
         """
@@ -337,11 +330,17 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _share_llm_keys_with_embedding(self) -> Settings:
-        """Let the embedding model reuse the LLM's keys unless it has its own."""
+        """Let the embedding model reuse the LLM's key and address.
+
+        Only when both use the same provider (e.g. both "openai:..."), so an
+        Anthropic key is never sent to OpenAI. Values set in EMBEDDING__ win.
+        """
         emb, llm = self.embedding, self.llm
-        emb.openai_api_key = emb.openai_api_key or llm.openai_api_key
-        emb.azure_openai_endpoint = emb.azure_openai_endpoint or llm.azure_openai_endpoint
-        emb.azure_openai_api_key = emb.azure_openai_api_key or llm.azure_openai_api_key
+        if emb.model.partition(":")[0] == llm.model.partition(":")[0]:
+            emb.api_key = emb.api_key or llm.api_key
+            emb.base_url = emb.base_url or llm.base_url
+            emb.azure_endpoint = emb.azure_endpoint or llm.azure_endpoint
+        emb.azure_api_version = emb.azure_api_version or llm.azure_api_version
         return self
 
 

@@ -95,14 +95,15 @@ from genai_template.memory.conversation_repo import ConversationRepo
 from genai_template.memory.manager import ConversationManager
 from genai_template.memory.session_cache import SessionCache
 from genai_template.persistence.database import create_engine, create_session_factory
-from genai_template.prompts.composite import CompositePromptStore
+from genai_template.prompts.composite import build_prompt_store
 from genai_template.prompts.db_store import DbPromptStore
 from genai_template.prompts.yaml_store import YamlPromptStore
 from genai_template.rag.embedder import build_embedder
 from genai_template.services.chat_service import ChatService
 from genai_template.services.ingestion_service import IngestionService
 from genai_template.services.orchestrate_service import OrchestrateService
-from genai_template.settings import get_settings
+from genai_template.settings import VectorStoreSettings, get_settings
+from genai_template.vectorstore.base import VectorStore
 
 # ───────────────────────────────────────────────────────────────────────────────
 # STEP 1 — Agent registry: intent name → short capability description.
@@ -152,7 +153,7 @@ def _build_redis_client(url: str) -> object:
     return aioredis.from_url(url, decode_responses=True)
 
 
-def _build_vector_store(settings: object) -> object:
+def _build_vector_store(settings: VectorStoreSettings) -> VectorStore:
     """Build the document store picked by VECTOR_STORE__PROVIDER.
 
       in_memory    — the default. Works with no setup; keyword search; data is
@@ -168,9 +169,7 @@ def _build_vector_store(settings: object) -> object:
     3. Add a branch for it here
     4. Set VECTOR_STORE__PROVIDER to that name
     """
-    from genai_template.settings import VectorStoreSettings
-
-    s: VectorStoreSettings = settings  # type: ignore[assignment]
+    s = settings
 
     if s.provider == "in_memory":
         from genai_template.vectorstore.in_memory import InMemoryVectorStore
@@ -235,10 +234,9 @@ class ApplicationContainer(containers.DeclarativeContainer):
 
     # ─── Embedding Service ───────────────────────────────────────────────────
     # Converts text chunks to vectors for the ingestion pipeline.
-    # Provider set by the EMBEDDING__PROVIDER setting:
-    #   "fake"        — zero vectors, the default (fine with the in_memory store)
-    #   "openai"      — OpenAI embeddings API
-    #   "azure_openai" — Azure OpenAI embedding deployment
+    # Model set by the EMBEDDING__MODEL setting:
+    #   "fake"                           zero vectors, the default (fine with the in_memory store)
+    #   "openai:text-embedding-3-small"  or any other pydantic-ai embedding model string
     embedder = providers.Singleton(
         build_embedder,
         settings=settings.provided.embedding,
@@ -256,10 +254,13 @@ class ApplicationContainer(containers.DeclarativeContainer):
         session_factory=db_session_factory,
     )
 
+    # Database prompts are only used when PROMPT_STORE__DB_ENABLED=true;
+    # otherwise the database is never asked for prompts.
     prompt_store = providers.Singleton(
-        CompositePromptStore,
+        build_prompt_store,
         yaml_store=yaml_prompt_store,
         db_store=db_prompt_store,
+        db_enabled=settings.provided.prompt_store.db_enabled,
     )
 
     # ─── LLM Model ───────────────────────────────────────────────────────────

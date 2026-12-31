@@ -9,7 +9,10 @@ license-files = ["LICENSE"]
 authors = [{ name = "Himanshu Sahni", email = "h.sahni1998@gmail.com" }]
 
 dependencies = [
-    "pydantic-ai>=0.0.36",
+    # The agent framework. "slim" with only the [openai] extra keeps the default
+    # install small; it covers OpenAI, Azure OpenAI and any OpenAI-compatible
+    # server (Ollama, vLLM, LM Studio, ...). Other providers are extras below.
+    "pydantic-ai-slim[openai]>=1.0,<2",
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.32.0",
     "gunicorn>=23.0.0",
@@ -37,23 +40,28 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Extra AI providers. The default install already covers OpenAI, Azure OpenAI
+# and OpenAI-compatible servers. To use another provider, install its extra,
+# e.g. `uv sync --extra anthropic`, then set LLM__MODEL (see .env.example).
+anthropic = ["pydantic-ai-slim[anthropic]>=1.0,<2"]
+google = ["pydantic-ai-slim[google]>=1.0,<2"]       # Gemini API and Vertex AI
+bedrock = ["pydantic-ai-slim[bedrock]>=1.0,<2"]     # AWS Bedrock
+groq = ["pydantic-ai-slim[groq]>=1.0,<2"]
 azure = [
     "azure-search-documents>=11.6.0",
     "azure-identity>=1.19.0",
 ]
-# MCP (Model Context Protocol) — needed to run the built-in MCP server
-# or to use MCP client features.  The pydantic-ai MCP client support is
-# already included in the base pydantic-ai package.
-# Install with: pip install 'genai-template[mcp]'  or  uv add mcp
+# MCP (Model Context Protocol): needed to run the built-in MCP server
+# or to connect the agents to outside MCP servers.
+# Install with: uv sync --extra mcp
 mcp = [
-    "mcp>=1.0.0",
+    "pydantic-ai-slim[mcp]>=1.0,<2",
 ]
-# Install everything (azure + mcp):
-# pip install 'genai-template[azure,mcp]'
+# Install everything: uv sync --all-extras
 all = [
+    "pydantic-ai-slim[anthropic,google,bedrock,groq,mcp]>=1.0,<2",
     "azure-search-documents>=11.6.0",
     "azure-identity>=1.19.0",
-    "mcp>=1.0.0",
 ]
 
 [dependency-groups]
@@ -127,4 +135,6 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
-filterwarnings = ["ignore::DeprecationWarning"]
+# A deprecation warning raised by this project's own code fails the test run,
+# so outdated API use is caught early. Warnings from libraries are left alone.
+filterwarnings = ["error::DeprecationWarning:(genai_template|tests)"]

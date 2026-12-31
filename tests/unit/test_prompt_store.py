@@ -140,3 +140,55 @@ async def test_shipped_user_template_renders_without_optional_context() -> None:
     rendered = await store.render("user/qa_user_template", user_message="What is RAG?")
     assert "What is RAG?" in rendered
     assert "Additional Context" not in rendered
+
+
+# ─── PROMPT_STORE__DB_ENABLED wiring (containers.py) ─────────────────────────
+
+
+def _container_with(database_url: str, db_enabled: bool):  # type: ignore[no-untyped-def]
+    from dependency_injector import providers
+
+    from genai_template.containers import ApplicationContainer
+    from genai_template.settings import Settings
+
+    container = ApplicationContainer()
+    settings = Settings.model_validate(
+        {
+            "ENV": "test",
+            "database": {"url": database_url},
+            "prompt_store": {"db_enabled": db_enabled},
+        }
+    )
+    container.settings.override(providers.Object(settings))
+    return container
+
+
+async def test_db_disabled_never_queries_the_database(tmp_path: Path) -> None:
+    """With db_enabled=false the prompt comes from the file, even with no tables.
+
+    The database below is empty (no prompt_versions table), so any query would fail.
+    """
+    container = _container_with(f"sqlite+aiosqlite:///{tmp_path / 'empty.db'}", db_enabled=False)
+    try:
+        template = await container.prompt_store().get("system/qa_agent")
+        assert template.version  # loaded from prompts/system/qa_agent.yaml
+    finally:
+        await container.db_engine().dispose()
+
+
+async def test_db_enabled_prefers_the_database_version(migrated_database_url: str) -> None:
+    from genai_template.persistence.models import PromptVersion
+
+    container = _container_with(migrated_database_url, db_enabled=True)
+    try:
+        async with container.db_session_factory()() as session:
+            session.add(
+                PromptVersion(name="system/qa_agent", version="db-1", template="From the DB.")
+            )
+            await session.commit()
+
+        template = await container.prompt_store().get("system/qa_agent")
+        assert template.version == "db-1"
+        assert template.template == "From the DB."
+    finally:
+        await container.db_engine().dispose()

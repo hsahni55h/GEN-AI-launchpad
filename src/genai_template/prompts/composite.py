@@ -5,6 +5,10 @@ and gets reviewed like normal code. The database is an optional override on top 
 that, so a prompt can be tweaked in production (e.g. by a non-engineer, from an
 admin screen) without waiting for a code deploy. If a prompt exists in the
 database, that version wins; otherwise we just use the YAML file.
+
+The database part is switched on with PROMPT_STORE__DB_ENABLED=true. When it is
+off (the default) the database is never queried; build_prompt_store() at the
+bottom of this file does that wiring.
 """
 
 from __future__ import annotations
@@ -83,3 +87,24 @@ class CompositePromptStore:
         """
         template = await self.get(name, version)
         return render_prompt(template.template, **variables)
+
+
+def build_prompt_store(
+    yaml_store: YamlPromptStore,
+    db_store: DbPromptStore,
+    db_enabled: bool,
+) -> CompositePromptStore:
+    """Build the app's prompt store, honouring PROMPT_STORE__DB_ENABLED.
+
+    Called once by the dependency container (containers.py).
+
+    Args:
+        yaml_store: The prompt files from prompts/.
+        db_store: The database prompt store.
+        db_enabled: True = database prompts win over the files.
+            False = only the files are used and the database is never queried.
+
+    Returns:
+        A CompositePromptStore, with or without the database part.
+    """
+    return CompositePromptStore(yaml_store=yaml_store, db_store=db_store if db_enabled else None)

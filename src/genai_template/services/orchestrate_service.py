@@ -117,7 +117,7 @@ class OrchestrateService:
               - output: The specialist's structured result (e.g. QAAnswer)
         """
         with start_span("orchestrate_service.chat", {"user_id": user_id}):
-            conversation_id, is_new, deps = self._prepare(user_id, conversation_id)
+            conversation_id, is_new, deps = await self._prepare(user_id, conversation_id)
             # Text only: the router and the specialists each have their own
             # tools, so no agent should get another agent's tool calls.
             history: list[ModelMessage] = []
@@ -185,7 +185,7 @@ class OrchestrateService:
               - errors:  dict[agent_name, error_message] for failed agents
         """
         with start_span("orchestrate_service.fan_out", {"user_id": user_id}):
-            conversation_id, is_new, deps = self._prepare(user_id, conversation_id)
+            conversation_id, is_new, deps = await self._prepare(user_id, conversation_id)
             # Text only: each agent has its own tools, so the earlier tool
             # calls of one agent must not be replayed to another.
             history: list[ModelMessage] = []
@@ -223,7 +223,7 @@ class OrchestrateService:
 
             return conversation_id, fan_result
 
-    def _prepare(
+    async def _prepare(
         self, user_id: str, conversation_id: uuid.UUID | None
     ) -> tuple[uuid.UUID, bool, AgentDeps]:
         """Pick the conversation id and build AgentDeps.
@@ -231,10 +231,16 @@ class OrchestrateService:
         Returns (conversation_id, is_new, deps). A new conversation only gets
         an id here; save_turn() creates it later, together with its first
         messages, so a failed first turn leaves nothing behind.
+
+        Raises:
+            ConversationNotFoundError: conversation_id is unknown or belongs
+                to another user (the API answers 404).
         """
         is_new = conversation_id is None
         if conversation_id is None:
             conversation_id = uuid.uuid4()
+        else:
+            await self._conversation_manager.ensure_owned(conversation_id, user_id)
         deps = AgentDeps(
             conversation_id=conversation_id,
             user_id=user_id,

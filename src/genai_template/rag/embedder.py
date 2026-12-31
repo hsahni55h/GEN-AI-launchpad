@@ -1,59 +1,46 @@
-"""Embedding service — converts text into vector representations.
+"""Embedding service: turns text into vectors (lists of numbers) for search.
 
-Embeddings are the bridge between raw text and the vector store.  Every chunk
-you ingest and every query you search with must pass through an embedding model
-to become a list of floats that the vector store can compare by similarity.
+Every chunk you ingest and every query you search with passes through an
+embedding model to become a list of floats that the vector store can compare.
 
-───────────────────────────────────────────────────────────────────────────────
-PROVIDERS
-───────────────────────────────────────────────────────────────────────────────
-  fake         — Returns zero vectors.  No API calls, no dependencies.
-                 Use in dev (in_memory vector store doesn't need real embeddings)
-                 and in tests.  DO NOT use with Azure Search or Qdrant.
+CHOOSING A MODEL
+Set EMBEDDING__MODEL:
+    fake                              Zero vectors. No API calls, no key. Fine
+                                      with the in_memory store (it searches by
+                                      keyword). Do NOT use with a real vector
+                                      store such as Azure AI Search or Qdrant.
+    openai:text-embedding-3-small     OpenAI.
+    azure:<embedding deployment>      Azure OpenAI.
+    google-gla:gemini-embedding-001   Google (needs `uv sync --extra google`).
+    bedrock:amazon.titan-embed-text-v2:0   AWS Bedrock (needs the bedrock extra).
+Any embedding model string pydantic-ai understands works. Keys and addresses
+are read the same way as for the chat model (see llm/factory.py), and are
+shared with LLM__ when both use the same provider.
 
-  openai       — Uses OpenAI's text-embedding-3-small (or any other model).
-                 Requires: LLM__OPENAI_API_KEY env var.
+Other settings:
+    EMBEDDING__DIMENSIONS=1536      length of each vector; must match the model
+    EMBEDDING__BATCH_SIZE=100       texts sent per API call
 
-  azure_openai — Uses an Azure OpenAI embedding deployment.
-                 Requires: LLM__AZURE_OPENAI_ENDPOINT and
-                           LLM__AZURE_OPENAI_API_KEY env vars.
-                 Set embedding.azure_deployment to your deployment name.
-
-───────────────────────────────────────────────────────────────────────────────
-CONFIGURATION
-───────────────────────────────────────────────────────────────────────────────
-Set with environment variables or the .env file:
-    EMBEDDING__PROVIDER=fake        # fake | openai | azure_openai
-    EMBEDDING__MODEL=text-embedding-3-small
-    EMBEDDING__DIMENSIONS=1536
-    EMBEDDING__BATCH_SIZE=100       # chunks per API call (cost efficiency)
-
-The API key and endpoint are shared with the LLM settings, so these are enough:
-    OPENAI_API_KEY=sk-...           (or LLM__OPENAI_API_KEY)
-    AZURE_OPENAI_ENDPOINT=https://...
-    AZURE_OPENAI_API_KEY=...
-Set EMBEDDING__OPENAI_API_KEY etc. only if embeddings need different keys.
-
-───────────────────────────────────────────────────────────────────────────────
-ADDING A NEW PROVIDER
-───────────────────────────────────────────────────────────────────────────────
-1. Add your provider name to the Literal in EmbeddingSettings (settings.py)
-2. Subclass EmbeddingService and implement _embed_batch_raw()
-3. Add a branch for it in build_embedder() below
-4. Wire it in containers.py
-
-The base class handles batching, logging, and error handling — you only
-need to implement the raw API call.
+ADDING YOUR OWN EMBEDDING CODE
+If pydantic-ai does not support your model, subclass EmbeddingService, write
+_embed_batch_raw(), and return it from build_embedder() below. The base class
+already does batching and logging.
 """
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
+from pydantic_ai.embeddings import Embedder, infer_embedding_model
+from pydantic_ai.exceptions import UserError
+
+from genai_template.llm.factory import ModelConfigError, build_provider
 from genai_template.observability.logging import get_logger
 
 if TYPE_CHECKING:
+    from pydantic_ai.providers import Provider
+
     from genai_template.settings import EmbeddingSettings
 
 logger = get_logger(__name__)
@@ -148,158 +135,77 @@ class FakeEmbeddingService(EmbeddingService):
         return [zero_vector for _ in texts]
 
 
-# ─── OpenAI provider ─────────────────────────────────────────────────────────
-class OpenAIEmbeddingService(EmbeddingService):
-    """Calls the OpenAI Embeddings API (text-embedding-3-small by default).
+# ─── Real models, through pydantic-ai ───────────────────────────────────────
+class PydanticAIEmbeddingService(EmbeddingService):
+    """Calls a real embedding model through pydantic-ai's Embedder.
 
-    Supports any OpenAI embedding model.  The model is set with:
-        EMBEDDING__PROVIDER=openai
-        EMBEDDING__MODEL=text-embedding-3-small   # or text-embedding-3-large
-        EMBEDDING__DIMENSIONS=1536
-
-    Credentials are loaded from the LLM settings (same API key):
-        LLM__OPENAI_API_KEY=sk-...
+    pydantic-ai already speaks to OpenAI, Azure OpenAI, Google, Bedrock,
+    Cohere and more, so one small class covers them all.
     """
 
-    def __init__(
-        self,
-        api_key: str,
-        model: str,
-        dimensions: int,
-        batch_size: int = 100,
-    ) -> None:
+    def __init__(self, embedder: Embedder, dimensions: int, batch_size: int = 100) -> None:
+        """Wrap a ready pydantic-ai Embedder (see build_embedder)."""
         super().__init__(dimensions=dimensions, batch_size=batch_size)
-        self._api_key = api_key
-        self._model = model
+        self._embedder = embedder
 
     async def _embed_batch_raw(self, texts: list[str]) -> list[Embedding]:
-        """Call OpenAI embeddings API for a batch of texts."""
-        try:
-            from openai import AsyncOpenAI
-        except ImportError as exc:
-            raise ImportError(
-                "openai package is required for OpenAIEmbeddingService. "
-                "It is included in pydantic-ai's dependencies — check your installation."
-            ) from exc
-
-        client = AsyncOpenAI(api_key=self._api_key)
-
-        response = await client.embeddings.create(
-            model=self._model,
-            input=texts,
-            dimensions=self.dimensions,
+        """Send one batch of texts to the model and return their vectors."""
+        result = await self._embedder.embed_documents(
+            texts, settings={"dimensions": self.dimensions}
         )
-
-        # OpenAI returns embeddings in the same order as inputs
-        return [item.embedding for item in response.data]
-
-
-# ─── Azure OpenAI provider ───────────────────────────────────────────────────
-class AzureOpenAIEmbeddingService(EmbeddingService):
-    """Calls an Azure OpenAI embedding deployment.
-
-    Credentials from env vars:
-        LLM__AZURE_OPENAI_ENDPOINT=https://your-resource.openai.azure.com/
-        LLM__AZURE_OPENAI_API_KEY=...
-
-    Deployment name set with:
-        EMBEDDING__PROVIDER=azure_openai
-        EMBEDDING__AZURE_DEPLOYMENT=text-embedding-3-small
-        EMBEDDING__DIMENSIONS=1536
-    """
-
-    def __init__(
-        self,
-        endpoint: str,
-        api_key: str,
-        deployment: str,
-        api_version: str,
-        dimensions: int,
-        batch_size: int = 100,
-    ) -> None:
-        super().__init__(dimensions=dimensions, batch_size=batch_size)
-        self._endpoint = endpoint
-        self._api_key = api_key
-        self._deployment = deployment
-        self._api_version = api_version
-
-    async def _embed_batch_raw(self, texts: list[str]) -> list[Embedding]:
-        """Call Azure OpenAI embeddings API for a batch of texts."""
-        try:
-            from openai import AsyncAzureOpenAI
-        except ImportError as exc:
-            raise ImportError(
-                "openai package is required for AzureOpenAIEmbeddingService."
-            ) from exc
-
-        client = AsyncAzureOpenAI(
-            azure_endpoint=self._endpoint,
-            api_key=self._api_key,
-            api_version=self._api_version,
-        )
-
-        response = await client.embeddings.create(
-            model=self._deployment,
-            input=texts,
-            dimensions=self.dimensions,
-        )
-
-        return [item.embedding for item in response.data]
+        return [list(vector) for vector in result.embeddings]
 
 
 # ─── Factory ─────────────────────────────────────────────────────────────────
 def build_embedder(settings: EmbeddingSettings) -> EmbeddingService:
-    """Build the appropriate EmbeddingService from configuration.
+    """Build the embedding service from the EMBEDDING__ settings.
 
-    This is the single wiring point — called once at startup by the DI
-    container.  Swap providers by changing the EMBEDDING__PROVIDER setting.
+    Called once at startup by the dependency container (containers.py).
 
     Args:
-        settings: EmbeddingSettings from the root Settings object.
+        settings: The embedding section of the settings.
 
     Returns:
-        A configured EmbeddingService ready to use.
+        A ready EmbeddingService.
 
     Raises:
-        ValueError: If provider is unrecognised.
+        ModelConfigError: If EMBEDDING__MODEL is malformed, a key or endpoint
+            is missing, or the provider's extra is not installed.
     """
-    provider = settings.provider
+    model_string = settings.model.strip()
 
-    if provider == "fake":
+    if model_string == "fake":
         logger.info(
-            "Embedding service: fake (zero vectors — dev/test mode only)",
+            "Embedding service: fake (zero vectors, dev/test only)",
             dimensions=settings.dimensions,
         )
-        return FakeEmbeddingService(
-            dimensions=settings.dimensions,
-            batch_size=settings.batch_size,
+        return FakeEmbeddingService(dimensions=settings.dimensions, batch_size=settings.batch_size)
+
+    provider_name, sep, model_name = model_string.partition(":")
+    if not sep or not provider_name or not model_name:
+        raise ModelConfigError(
+            f"EMBEDDING__MODEL must look like '<provider>:<model>', e.g. "
+            f"'openai:text-embedding-3-small', or be 'fake'. Got: {settings.model!r}"
         )
 
-    elif provider == "openai":
-        if not settings.openai_api_key:
-            logger.warning(
-                "OpenAI embedding: LLM__OPENAI_API_KEY is not set. Embeddings will fail at runtime."
-            )
-        logger.info("Embedding service: OpenAI", model=settings.model)
-        return OpenAIEmbeddingService(
-            api_key=settings.openai_api_key,
-            model=settings.model,
-            dimensions=settings.dimensions,
-            batch_size=settings.batch_size,
+    def provider_factory(name: str) -> Provider[Any]:
+        return build_provider(
+            name,
+            api_key=settings.api_key,
+            base_url=settings.base_url,
+            azure_endpoint=settings.azure_endpoint,
+            azure_api_version=settings.azure_api_version,
+            settings_prefix="EMBEDDING",
         )
 
-    elif provider == "azure_openai":
-        logger.info("Embedding service: Azure OpenAI", deployment=settings.azure_deployment)
-        return AzureOpenAIEmbeddingService(
-            endpoint=settings.azure_openai_endpoint,
-            api_key=settings.azure_openai_api_key,
-            deployment=settings.azure_deployment,
-            api_version=settings.azure_openai_api_version,
-            dimensions=settings.dimensions,
-            batch_size=settings.batch_size,
-        )
+    try:
+        model = infer_embedding_model(model_string, provider_factory=provider_factory)
+    except ModelConfigError:
+        raise
+    except UserError as exc:
+        raise ModelConfigError(f"EMBEDDING__MODEL={settings.model!r} is not valid: {exc}") from exc
 
-    else:
-        raise ValueError(
-            f"Unknown embedding provider: {provider!r}. Use 'fake', 'openai', or 'azure_openai'."
-        )
+    logger.info("Embedding service", provider=provider_name, model=model_name)
+    return PydanticAIEmbeddingService(
+        Embedder(model), dimensions=settings.dimensions, batch_size=settings.batch_size
+    )

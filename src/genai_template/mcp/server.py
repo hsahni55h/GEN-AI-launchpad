@@ -8,13 +8,12 @@ without calling your REST API directly.
 QUICK START
 ───────────────────────────────────────────────────────────────────────────────
 1.  Install the mcp extra:
-        pip install 'genai-template[mcp]'
-        # or: uv add mcp
+        uv sync --extra mcp
 
 2.  Set environment variables (the same ones your FastAPI app uses, also
     read from .env):
-        export LLM__PROVIDER=openai          # or "test" for a fake offline model
-        export OPENAI_API_KEY=sk-...
+        export LLM__MODEL=openai:gpt-4o      # or "test" for a fake offline model
+        export LLM__API_KEY=sk-...
 
 3.  Run the server (stdio — for Claude Desktop):
         python -m genai_template.mcp.server
@@ -33,8 +32,8 @@ Add this to your claude_desktop_config.json:
           "command": "python",
           "args": ["-m", "genai_template.mcp.server"],
           "env": {
-            "LLM__PROVIDER": "openai",
-            "OPENAI_API_KEY": "sk-..."
+            "LLM__MODEL": "openai:gpt-4o",
+            "LLM__API_KEY": "sk-..."
           }
         }
       }
@@ -87,12 +86,15 @@ DESIGN NOTES
   through the MCP server itself).  If you need multi-turn memory, use the
   conversation_id parameter and retrieve history via the resource endpoint.
 
-- The server reads the same settings as the FastAPI app. The `chat` tool
-  builds its own model from them; `search_knowledge_base` uses the document
-  store from the app's container (VECTOR_STORE__PROVIDER). The server is a
-  separate process, so with the default in_memory store it does not see
-  documents ingested through the REST API; use a shared store for that.
-  Only the conversation:// resource needs the database.
+- The server is built from the same ApplicationContainer as the FastAPI
+  app, so every tool uses the app's configured parts: `chat` runs the app's
+  QA agent (same model, same prompt from the prompt store, same document
+  search), `search_knowledge_base` uses the app's vector store, and
+  conversation:// uses the app's conversation repository. Change a setting
+  once and both the REST API and the MCP server follow it.
+  The server is a separate process, so with the default in_memory store it
+  does not see documents ingested through the REST API; use a shared store
+  for that. Only the conversation:// resource needs the database.
 
 - Secrets must be passed as environment variables — never hardcoded here or
   in claude_desktop_config.json (except in the `env` block, which is stored
@@ -110,7 +112,9 @@ from genai_template.observability.logging import get_logger, setup_logging
 from genai_template.settings import DEV_MODE_ALLOWED_ENVS, get_settings
 
 if TYPE_CHECKING:
+    from genai_template.containers import ApplicationContainer
     from genai_template.memory.conversation_repo import ConversationRepo
+    from genai_template.settings import Settings
 
 logger = get_logger(__name__)
 
@@ -160,7 +164,11 @@ async def read_owned_conversation(
 
 
 # ─── Server setup ────────────────────────────────────────────────────────────
-def _create_mcp_server(host: str | None = None, port: int | None = None) -> Any:
+def _create_mcp_server(
+    host: str | None = None,
+    port: int | None = None,
+    container: ApplicationContainer | None = None,
+) -> Any:
     """Build and return a configured FastMCP server instance.
 
     Separated from main() so the server object can be imported and tested
@@ -171,6 +179,9 @@ def _create_mcp_server(host: str | None = None, port: int | None = None) -> Any:
         port: Port for the HTTP transport. Defaults to MCP__SERVER_PORT.
             FastMCP takes these when it is built, not when it is run.
             stdio ignores both.
+        container: The app's dependency container. Leave it out to build one
+            from the normal settings (what main() does). Tests pass their
+            own container with some parts swapped for fakes.
 
     Returns:
         A FastMCP server with tools and resources registered.
@@ -190,29 +201,29 @@ def _create_mcp_server(host: str | None = None, port: int | None = None) -> Any:
 
     from genai_template.containers import ApplicationContainer
 
-    settings = get_settings()
+    if container is None:
+        container = ApplicationContainer()
+        container.settings.override(providers.Object(get_settings()))
+    settings = container.settings()
     mcp = FastMCP(
         settings.mcp.server_name,
         host=host or settings.mcp.server_host,
         port=port or settings.mcp.server_port,
     )
 
-    # The same container the FastAPI app uses, so the tools get the same
-    # configured parts (for example the vector store). Nothing is built until
-    # a tool asks for it.
-    container = ApplicationContainer()
-    container.settings.override(providers.Object(settings))
-
+    # The tools get every shared part (agents, prompt store, vector store,
+    # database) from the same container the FastAPI app uses. Nothing is
+    # built until a tool asks for it.
     # ── Register tools ───────────────────────────────────────────────────────
     _register_tools(mcp, settings, container)
 
     # ── Register resources ───────────────────────────────────────────────────
-    _register_resources(mcp, settings)
+    _register_resources(mcp, settings, container)
 
     return mcp
 
 
-def _register_tools(mcp: Any, settings: Any, container: Any) -> None:
+def _register_tools(mcp: Any, settings: Settings, container: ApplicationContainer) -> None:
     """Register all MCP tools on the server.
 
     `container` is the app's ApplicationContainer; a tool that needs a shared
@@ -234,8 +245,8 @@ def _register_tools(mcp: Any, settings: Any, container: Any) -> None:
     async def chat(message: str) -> str:
         """Send a message to the AI assistant and get a response.
 
-        This calls the QA agent with the given message.  The response includes
-        the answer text and confidence score.
+        This calls the QA agent with the given message.  The agent can search
+        the knowledge base before answering.
 
         Use this tool when you want to ask a question about the knowledge base
         or get an AI-generated answer to any query.
@@ -249,30 +260,23 @@ def _register_tools(mcp: Any, settings: Any, container: Any) -> None:
         logger.info("MCP tool called: chat", preview=message[:80])
 
         try:
-            from pydantic_ai import Agent
-            from pydantic_ai.models.test import TestModel  # noqa: F401 (imported for reference)
+            from genai_template.agents.base import AgentDeps
 
-            from genai_template.agents.qa_agent import QAAnswer
-            from genai_template.llm.factory import build_model
-
-            # Build a fresh agent for this call (stateless — no conversation history)
-            # To add conversation history: accept conversation_id, load from DB/Redis
-            model = build_model(settings.llm)
-            agent: Agent[None, QAAnswer] = Agent(
-                model,
-                output_type=QAAnswer,
-                system_prompt=(
-                    "You are a helpful Q&A assistant. Answer questions accurately and concisely."
-                ),
-                retries=2,
+            # The app's own QA agent: same model, same instructions from the
+            # prompt store, same document search tool as the REST /chat.
+            # Each call is a fresh one-off conversation (no history is kept).
+            # To add memory: accept a conversation_id and load the history
+            # with container.conversation_manager(), like ChatService does.
+            agent = container.qa_agent()
+            deps = AgentDeps(
+                conversation_id=uuid.uuid4(),
+                user_id=settings.mcp.server_user_id,
+                vector_store=container.vector_store(),
+                prompt_store=container.prompt_store(),
             )
-
-            result = await agent.run(message)
-            answer = result.output.answer
-            confidence = result.output.confidence
-
-            # Append confidence so clients know how reliable the answer is
-            return f"{answer}\n\n[confidence: {confidence:.0%}]"
+            result = await agent.run(message, deps=deps)
+            # Add the confidence so the client knows how sure the answer is.
+            return f"{result.output.to_text()}\n\n[confidence: {result.output.confidence:.0%}]"
 
         except Exception:
             # Full details go to the server log only. The client gets a generic
@@ -337,7 +341,7 @@ def _register_tools(mcp: Any, settings: Any, container: Any) -> None:
     # The tool is immediately available after registration — no other wiring needed.
 
 
-def _register_resources(mcp: Any, settings: Any) -> None:
+def _register_resources(mcp: Any, settings: Settings, container: ApplicationContainer) -> None:
     """Register MCP resources on the server.
 
     Resources are read-only data endpoints (like GET endpoints in REST).
@@ -345,6 +349,8 @@ def _register_resources(mcp: Any, settings: Any) -> None:
     a client might want to inspect before or after calling a tool.
 
     Resource URIs use the {variable} template syntax to accept parameters.
+    Like the tools, resources get shared parts (here the conversation
+    repository) from the app's container.
     """
 
     # ── Resource: conversation history ───────────────────────────────────────
@@ -370,18 +376,11 @@ def _register_resources(mcp: Any, settings: Any) -> None:
         logger.info("MCP resource read: conversation", conversation_id=conversation_id)
 
         try:
-            from genai_template.memory.conversation_repo import ConversationRepo
-            from genai_template.persistence.database import create_engine, create_session_factory
-
-            # Build a minimal DB session — only for this resource call
-            engine = create_engine(settings.database)
-            try:
-                repo = ConversationRepo(session_factory=create_session_factory(engine))
-                return await read_owned_conversation(
-                    repo, conversation_id, user_id=settings.mcp.server_user_id
-                )
-            finally:
-                await engine.dispose()
+            return await read_owned_conversation(
+                container.conversation_repo(),
+                conversation_id,
+                user_id=settings.mcp.server_user_id,
+            )
         except Exception:
             logger.exception("MCP conversation resource error")
             return GENERIC_ERROR_MESSAGE

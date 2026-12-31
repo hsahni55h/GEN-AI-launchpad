@@ -56,7 +56,7 @@ jobs:
       - name: Run the image and call the health endpoint
         run: |
           docker run -d --name api -p 8000:8000 \
-            -e ENV=dev -e AUTH__MODE=dev -e LLM__PROVIDER=test \
+            -e ENV=dev -e AUTH__MODE=dev -e LLM__MODEL=test \
             -e DATABASE__URL=sqlite+aiosqlite:////app/data/app.db \
             genai-template sh -c "alembic upgrade head && exec gunicorn 'genai_template.main:create_app()' --worker-class uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000"
           for i in $(seq 1 30); do

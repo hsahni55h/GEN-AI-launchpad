@@ -2,10 +2,13 @@
 
 - GET /api/v1/sessions lists only the caller's own conversations, with paging.
 - Request bodies with an unknown field (for example a typo) get a 422.
+- The chat endpoints only continue the caller's own conversations: someone
+  else's conversation_id and an unknown one both get the same 404.
 """
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import AsyncIterator
 
 import pytest
@@ -27,7 +30,7 @@ async def client(migrated_database_url: str) -> AsyncIterator[AsyncClient]:
         {
             "ENV": "test",
             "auth": {"mode": "api_key", "api_keys": {"alice": ALICE_KEY, "bob": BOB_KEY}},
-            "llm": {"provider": "test"},
+            "llm": {"model": "test"},
             "database": {"url": migrated_database_url},
             "redis": {"url": "memory://"},
             "phoenix": {"enabled": False},
@@ -99,3 +102,48 @@ async def test_unknown_fields_are_rejected(
 
     assert response.status_code == 422
     assert "extra" in response.text.lower() or "not permitted" in response.text.lower()
+
+
+# ─── Continuing a conversation: owner only ───────────────────────────────────
+
+CHAT_URLS = [
+    ("/api/v1/chat", {}),
+    ("/api/v1/chat/stream", {}),
+    ("/api/v1/chat/orchestrate", {}),
+    ("/api/v1/chat/fan-out", {"agent_names": ["qa"]}),
+]
+
+
+@pytest.mark.parametrize(("url", "extra"), CHAT_URLS)
+async def test_chat_refuses_someone_elses_conversation(
+    client: AsyncClient, url: str, extra: dict[str, object]
+) -> None:
+    alice_conversation = await _start_conversation(client, ALICE)
+
+    body = {"message": "Show me alice's chat", "conversation_id": alice_conversation, **extra}
+    as_bob = await client.post(url, json=body, headers=BOB)
+    unknown = await client.post(
+        url, json={**body, "conversation_id": str(uuid.uuid4())}, headers=BOB
+    )
+
+    assert as_bob.status_code == 404
+    assert unknown.status_code == 404
+    # "Someone else's" looks exactly like "doesn't exist".
+    for key in ("error_code", "message"):
+        assert as_bob.json()[key] == unknown.json()[key]
+    # Bob's attempt added nothing to alice's conversation.
+    messages = await client.get(f"/api/v1/sessions/{alice_conversation}/messages", headers=ALICE)
+    assert len(messages.json()) == 2
+
+
+async def test_owner_can_continue_their_conversation(client: AsyncClient) -> None:
+    conversation = await _start_conversation(client, ALICE)
+
+    response = await client.post(
+        "/api/v1/chat",
+        json={"message": "And again", "conversation_id": conversation},
+        headers=ALICE,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["conversation_id"] == conversation

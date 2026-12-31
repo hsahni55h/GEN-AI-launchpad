@@ -17,7 +17,7 @@ HOW TO BUILD IT
        embedding  collection of single-precision numbers (a vector field) whose
                   size matches EMBEDDING__DIMENSIONS
 3. Set AZURE_SEARCH_ENDPOINT, AZURE_SEARCH_API_KEY and a real embedding model
-   (EMBEDDING__PROVIDER=openai or azure_openai; the fake one gives all-zero
+   (e.g. EMBEDDING__MODEL=azure:<deployment>; the fake one gives all-zero
    vectors, which a vector search cannot rank).
 4. Fill in the three methods below. Each one has the Azure calls to make.
    Ingestion already puts each chunk's vector in document["embedding"].

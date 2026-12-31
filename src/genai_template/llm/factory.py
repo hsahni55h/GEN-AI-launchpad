@@ -1,28 +1,49 @@
 """Builds the LLM ("model") that every agent talks to, from the LLM__ settings.
 
-This is the one place that decides which AI service the app uses. Pick one
-with LLM__PROVIDER:
+This is the one place that decides which AI service the app uses. You pick it
+with one setting, LLM__MODEL, written as "<provider>:<model name>". This is the
+same model string pydantic-ai uses everywhere, so any provider pydantic-ai
+supports works here too. Some examples:
 
-    azure_openai  Azure OpenAI (needs AZURE_OPENAI_ENDPOINT, _API_KEY, _DEPLOYMENT)
-    openai        OpenAI (needs OPENAI_API_KEY), or any OpenAI-compatible
-                  server such as Ollama, vLLM or LM Studio: also set
-                  OPENAI_BASE_URL, e.g. http://localhost:11434/v1 for Ollama
-    anthropic     Anthropic Claude (needs ANTHROPIC_API_KEY)
-    test          A fake model that runs offline and needs no key. It does not
-                  understand anything: it calls each tool once and then fills
-                  in the answer with placeholder values of the right shape.
-                  Use it to try the app (`make demo`) and in automated tests.
+    openai:gpt-4o                       OpenAI
+    azure:gpt-4o                        Azure OpenAI (the part after ":" is your
+                                        deployment name; also set LLM__AZURE_ENDPOINT)
+    anthropic:claude-sonnet-4-5         Anthropic Claude
+    google-gla:gemini-2.5-flash         Google Gemini API
+    google-vertex:gemini-2.5-flash      Google Vertex AI
+    bedrock:anthropic.claude-3-5-sonnet-20240620-v1:0    AWS Bedrock
+    groq:llama-3.3-70b-versatile        Groq
+    test                                A fake model that runs offline and needs
+                                        no key. It calls each tool once and fills
+                                        the answer with placeholder values. Used
+                                        by `make demo` and the automated tests.
 
-To add another provider: add its name to LLMSettings.provider in settings.py,
-then add one more `if` branch below that returns a pydantic-ai Model.
+WHERE THE KEY COMES FROM
+Put the key in LLM__API_KEY. If that is empty, each provider reads its own
+usual environment variable instead (OPENAI_API_KEY, ANTHROPIC_API_KEY,
+GOOGLE_API_KEY, AWS_* for Bedrock, ...). Note: those usual variables must be
+real environment variables; the app does not copy them out of the .env file.
+
+LOCAL AND SELF-HOSTED MODELS
+Any server that speaks the OpenAI API (Ollama, vLLM, LM Studio, ...) works:
+use an "openai:" model string and set LLM__BASE_URL to the server's address,
+e.g. LLM__MODEL=openai:llama3.2 and LLM__BASE_URL=http://localhost:11434/v1.
+
+The default install only includes the OpenAI client, which also covers Azure
+and OpenAI-compatible servers. Other providers need their extra, e.g.
+`uv sync --extra anthropic` (see pyproject.toml).
+
+To add a provider that needs more than a key (like Azure needs an endpoint),
+add its settings to LLMSettings and one `if` branch to build_provider() below.
 """
 
 from __future__ import annotations
 
-import os
 from typing import TYPE_CHECKING, Any
 
-from pydantic_ai.models import Model
+from pydantic_ai.exceptions import UserError
+from pydantic_ai.models import Model, infer_model
+from pydantic_ai.providers import Provider, infer_provider, infer_provider_class
 
 from genai_template.observability.logging import get_logger
 
@@ -31,88 +52,162 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
+# Provider name (the part before ":") -> the pyproject extra that installs its
+# client library. Used only to print a helpful message when it is missing.
+EXTRA_FOR_PROVIDER: dict[str, str] = {
+    "anthropic": "anthropic",
+    "google-gla": "google",
+    "google-vertex": "google",
+    "bedrock": "bedrock",
+    "groq": "groq",
+}
 
-def build_model(settings: LLMSettings) -> Model[Any]:
-    """Construct a Pydantic AI Model instance based on the configured provider.
 
-    This is the single point where we decide which LLM backend to use.
-    Swap providers by changing the LLM__PROVIDER setting.
+class ModelConfigError(ValueError):
+    """The LLM__ / EMBEDDING__ settings can't be turned into a working model.
+
+    The message always says which setting to change or what to install.
+    """
+
+
+def build_provider(
+    provider_name: str,
+    *,
+    api_key: str = "",
+    base_url: str = "",
+    azure_endpoint: str = "",
+    azure_api_version: str = "",
+    settings_prefix: str = "LLM",
+) -> Provider[Any]:
+    """Build the pydantic-ai Provider (the client that holds the key and address).
+
+    Shared by the chat model (build_model) and the embedding model
+    (rag/embedder.py), so both read keys the same way. Nothing here changes
+    os.environ: everything is passed straight to the provider.
 
     Args:
-        settings: LLM configuration, including the selected provider and its
-            credentials/model name.
+        provider_name: The part of the model string before ":", e.g. "openai".
+        api_key: Key to use. Empty = let the provider read its usual
+            environment variable (OPENAI_API_KEY, ANTHROPIC_API_KEY, ...).
+        base_url: Address of an OpenAI-compatible server. Only for "openai".
+        azure_endpoint: Azure resource address. Only for "azure".
+        azure_api_version: Azure API version. Only for "azure".
+        settings_prefix: "LLM" or "EMBEDDING"; only used in error messages so
+            they name the right setting.
 
     Returns:
-        A configured Pydantic AI Model instance for the selected provider.
+        A ready Provider for the model to use.
 
     Raises:
-        ValueError: If `settings.provider` is not one of azure_openai, openai,
-            anthropic or test.
+        ModelConfigError: A setting is missing or wrong, or the provider's
+            extra is not installed. The message says how to fix it.
     """
-    provider = settings.provider
+    try:
+        if provider_name == "azure":
+            # Azure OpenAI needs an endpoint and an API version as well as a key,
+            # so it gets its own branch. Empty values fall back to Azure's usual
+            # variables (AZURE_OPENAI_ENDPOINT, OPENAI_API_VERSION, AZURE_OPENAI_API_KEY).
+            from pydantic_ai.providers.azure import AzureProvider
 
-    if provider == "test":
+            return AzureProvider(
+                azure_endpoint=azure_endpoint or None,
+                api_version=azure_api_version or None,
+                api_key=api_key or None,
+            )
+
+        if base_url:
+            if provider_name != "openai":
+                raise ModelConfigError(
+                    f"{settings_prefix}__BASE_URL only works with 'openai:' models (any "
+                    f"OpenAI-compatible server), not '{provider_name}:'. "
+                    f"Clear {settings_prefix}__BASE_URL or use 'openai:'."
+                )
+            from pydantic_ai.providers.openai import OpenAIProvider
+
+            # Local servers such as Ollama need no key; the empty key is fine.
+            return OpenAIProvider(base_url=base_url, api_key=api_key or None)
+
+        if api_key:
+            if provider_name in ("google-vertex", "vertexai"):
+                # Vertex and the Gemini API share one provider class; without
+                # vertexai=True the key would quietly go to the Gemini API.
+                from pydantic_ai.providers.google import GoogleProvider
+
+                return GoogleProvider(api_key=api_key, vertexai=True)
+            return infer_provider_class(provider_name)(api_key=api_key)  # type: ignore[call-arg]
+        return infer_provider(provider_name)
+
+    except ImportError as exc:
+        extra = EXTRA_FOR_PROVIDER.get(provider_name)
+        how = f"uv sync --extra {extra}" if extra else f"uv add 'pydantic-ai-slim[{provider_name}]'"
+        raise ModelConfigError(
+            f"The '{provider_name}' provider is not installed. Install it with: {how}"
+        ) from exc
+    except ModelConfigError:
+        raise
+    except Exception as exc:
+        # Usually a missing key or endpoint, or an unknown provider name. The
+        # provider's own message names what it looked for; we add our settings.
+        raise ModelConfigError(
+            f"Could not set up the '{provider_name}' provider: {exc}. "
+            f"Check {settings_prefix}__MODEL, and if a key is missing put it in "
+            f"{settings_prefix}__API_KEY."
+        ) from exc
+
+
+def build_model(settings: LLMSettings) -> Model[Any]:
+    """Build the pydantic-ai Model that all agents use, from the LLM__ settings.
+
+    Called once by the dependency container (containers.py, `llm_model`).
+
+    Args:
+        settings: The LLM section of the settings (LLM__MODEL, LLM__API_KEY, ...).
+
+    Returns:
+        A ready pydantic-ai Model.
+
+    Raises:
+        ModelConfigError: If LLM__MODEL is malformed, a key or endpoint is
+            missing, or the provider's extra is not installed.
+    """
+    model_string = settings.model.strip()
+
+    if model_string == "test":
         from pydantic_ai.models.test import TestModel
 
         # TestModel is pydantic-ai's built-in fake. It never uses the network,
         # and seed=0 makes it give the same answer every time.
-        logger.info("LLM configured", provider="test", note="offline fake model, no real AI")
+        logger.info("LLM configured", model="test", note="offline fake model, no real AI")
         return TestModel(seed=0)
 
-    if provider == "azure_openai":
-        from pydantic_ai.models.openai import OpenAIModel
-        from pydantic_ai.providers.openai import OpenAIProvider
-
-        # Set Azure creds via env vars (Pydantic AI reads them from the provider)
-        os.environ.setdefault("AZURE_OPENAI_API_KEY", settings.azure_openai_api_key)
-        os.environ.setdefault("AZURE_OPENAI_ENDPOINT", settings.azure_openai_endpoint)
-
-        model: Model[Any] = OpenAIModel(
-            settings.azure_openai_deployment or settings.model_name,
-            provider=OpenAIProvider(
-                api_key=settings.azure_openai_api_key,
-                base_url=f"{settings.azure_openai_endpoint.rstrip('/')}/openai/deployments/{settings.azure_openai_deployment}",
-            ),
+    provider_name, sep, model_name = model_string.partition(":")
+    if not sep or not provider_name or not model_name:
+        raise ModelConfigError(
+            f"LLM__MODEL must look like '<provider>:<model>', e.g. 'openai:gpt-4o', "
+            f"or be 'test'. Got: {settings.model!r}"
         )
-        logger.info(
-            "LLM configured",
-            provider="azure_openai",
-            deployment=settings.azure_openai_deployment,
-        )
-        return model
 
-    elif provider == "openai":
-        from pydantic_ai.models.openai import OpenAIModel
-        from pydantic_ai.providers.openai import OpenAIProvider
-
-        # base_url=None means the real OpenAI API. Any other address points the
-        # same code at an OpenAI-compatible server (Ollama, vLLM, LM Studio, ...).
-        # An empty key becomes None, so local servers that need no key still work.
-        base_url = settings.openai_base_url or None
-        model = OpenAIModel(
-            settings.model_name,
-            provider=OpenAIProvider(api_key=settings.openai_api_key or None, base_url=base_url),
+    def provider_factory(name: str) -> Provider[Any]:
+        return build_provider(
+            name,
+            api_key=settings.api_key,
+            base_url=settings.base_url,
+            azure_endpoint=settings.azure_endpoint,
+            azure_api_version=settings.azure_api_version,
         )
-        logger.info(
-            "LLM configured",
-            provider="openai",
-            model=settings.model_name,
-            base_url=base_url or "https://api.openai.com/v1",
-        )
-        return model
 
-    elif provider == "anthropic":
-        from pydantic_ai.models.anthropic import AnthropicModel
-        from pydantic_ai.providers.anthropic import AnthropicProvider
+    try:
+        model = infer_model(model_string, provider_factory=provider_factory)
+    except ModelConfigError:
+        raise
+    except UserError as exc:
+        # e.g. an unknown provider name.
+        raise ModelConfigError(f"LLM__MODEL={settings.model!r} is not valid: {exc}") from exc
 
-        model = AnthropicModel(
-            settings.model_name,
-            provider=AnthropicProvider(api_key=settings.anthropic_api_key),
-        )
-        logger.info("LLM configured", provider="anthropic", model=settings.model_name)
-        return model
-
-    else:
-        raise ValueError(
-            f"Unknown LLM provider: {provider}. Use azure_openai, openai, anthropic or test."
-        )
+    logger.info(
+        "LLM configured",
+        provider=provider_name,
+        model=model_name,
+        base_url=settings.base_url or None,
+    )
+    return model

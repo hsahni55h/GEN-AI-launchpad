@@ -22,7 +22,7 @@ This package provides the building blocks for a complete RAG pipeline:
 
 Modules:
     chunker  — split documents into overlapping text chunks
-    embedder — convert text to embedding vectors (OpenAI, Azure OpenAI, Fake)
+    embedder — convert text to embedding vectors (any pydantic-ai provider, or fake)
 
 The IngestionService in services/ingestion_service.py wires these together
 into a single end-to-end pipeline callable from the API layer.

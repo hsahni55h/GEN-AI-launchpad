@@ -2,6 +2,8 @@
 
 Covers:
 - the server builds and lists its tools and resources (bug 6);
+- the server is built from the app's container, so its tools use the app's
+  configured QA agent, prompt store and vector store (bug 36);
 - search_knowledge_base uses the app's configured vector store;
 - conversation:// only returns conversations owned by the server's user;
 - tool and resource errors never send internal details to the client;
@@ -17,7 +19,9 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+from dependency_injector import providers
 
+from genai_template.containers import ApplicationContainer
 from genai_template.mcp import server as mcp_server
 from genai_template.settings import Settings
 
@@ -87,25 +91,18 @@ async def test_other_user_cannot_read_the_conversation() -> None:
 # ─── Through the real MCP server ─────────────────────────────────────────────
 
 
-class _FakeEngine:
-    async def dispose(self) -> None:
-        return None
+def _container(server_user_id: str = "alice") -> ApplicationContainer:
+    """The app's real container, with the offline test model and a fake conversation store."""
+    settings = Settings(ENV="test", llm={"model": "test"}, mcp={"server_user_id": server_user_id})
+    container = ApplicationContainer()
+    container.settings.override(providers.Object(settings))
+    container.conversation_repo.override(providers.Object(FakeConversationRepo()))
+    return container
 
 
 def _build_server(monkeypatch: pytest.MonkeyPatch, server_user_id: str) -> Any:
     """Build the real FastMCP server with fake storage and the given server user."""
-    settings = Settings(ENV="test", mcp={"server_user_id": server_user_id})
-    monkeypatch.setattr(mcp_server, "get_settings", lambda: settings)
-    monkeypatch.setattr(
-        "genai_template.persistence.database.create_engine", lambda *_: _FakeEngine()
-    )
-    monkeypatch.setattr(
-        "genai_template.persistence.database.create_session_factory", lambda *_: None
-    )
-    monkeypatch.setattr(
-        "genai_template.memory.conversation_repo.ConversationRepo", FakeConversationRepo
-    )
-    return mcp_server._create_mcp_server()
+    return mcp_server._create_mcp_server(container=_container(server_user_id))
 
 
 async def _read_resource_text(server: Any, uri: str) -> str:
@@ -129,10 +126,10 @@ async def test_resource_enforces_ownership(monkeypatch: pytest.MonkeyPatch) -> N
 async def test_resource_error_is_generic(monkeypatch: pytest.MonkeyPatch) -> None:
     server = _build_server(monkeypatch, "alice")
 
-    def broken_engine(*_: Any) -> Any:
+    async def broken_get(*_: Any) -> Any:
         raise RuntimeError("could not connect to db.internal:5432 as admin")
 
-    monkeypatch.setattr("genai_template.persistence.database.create_engine", broken_engine)
+    monkeypatch.setattr(FakeConversationRepo, "get_conversation", broken_get)
     text = await _read_resource_text(server, f"conversation://{ALICE_CONVERSATION}")
 
     assert text == mcp_server.GENERIC_ERROR_MESSAGE
@@ -198,6 +195,66 @@ async def test_search_uses_the_configured_vector_store(monkeypatch: pytest.Monke
 
     assert seen == ["refund policy"]
     assert "No relevant documents" in str(result)
+
+
+# ─── Built from the app's container (bug 36) ──────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_chat_runs_the_apps_qa_agent() -> None:
+    """chat uses the container's QA agent, with the app's stores and the server user."""
+    container = _container("mcp-alice")
+    calls: list[tuple[str, Any]] = []
+
+    class FakeOutput:
+        confidence = 0.9
+
+        def to_text(self) -> str:
+            return "Refunds take 5 days."
+
+    class FakeAgent:
+        async def run(self, message: str, deps: Any) -> Any:
+            calls.append((message, deps))
+            return type("Result", (), {"output": FakeOutput()})()
+
+    container.qa_agent.override(providers.Object(FakeAgent()))
+    server = mcp_server._create_mcp_server(container=container)
+
+    result = await server.call_tool("chat", {"message": "How long do refunds take?"})
+
+    assert "Refunds take 5 days." in str(result)
+    assert "[confidence: 90%]" in str(result)
+    message, deps = calls[0]
+    assert message == "How long do refunds take?"
+    assert deps.user_id == "mcp-alice"
+    assert deps.vector_store is container.vector_store()
+    assert deps.prompt_store is container.prompt_store()
+
+
+@pytest.mark.asyncio
+async def test_chat_end_to_end_with_test_model_searches_the_in_memory_store(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With the real QA agent and the offline test model, chat answers and
+    its document search goes to the app's in_memory store."""
+    container = _container()
+    store = container.vector_store()
+    searched: list[str] = []
+    original_search = type(store).search
+
+    async def recording_search(self: Any, query: str, *args: Any, **kwargs: Any) -> Any:
+        searched.append(query)
+        return await original_search(self, query, *args, **kwargs)
+
+    monkeypatch.setattr(type(store), "search", recording_search)
+    server = mcp_server._create_mcp_server(container=container)
+
+    result = await server.call_tool("chat", {"message": "hello"})
+
+    assert type(store).__name__ == "InMemoryVectorStore"
+    assert searched, "the QA agent's search tool should use the app's vector store"
+    assert "[confidence:" in str(result)
+    assert mcp_server.GENERIC_ERROR_MESSAGE not in str(result)
 
 
 # ─── HTTP transport ──────────────────────────────────────────────────────────

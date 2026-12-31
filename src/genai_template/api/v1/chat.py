@@ -190,7 +190,11 @@ async def chat_stream(
         sent after the reply has been saved.
       - "error": sent instead of "done" if the agent fails. data is
         {"detail": ...} as JSON. Nothing is saved for that turn.
+
+    An unknown conversation_id, or one that belongs to another user, gets a
+    plain 404 before the stream starts.
     """
+    await service.ensure_owned(user.id, body.conversation_id)
 
     async def event_generator() -> AsyncIterator[dict[str, str]]:
         # The response has already started (status 200) by the time an error

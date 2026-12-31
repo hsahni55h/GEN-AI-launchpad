@@ -234,6 +234,17 @@ class ChatService:
             )
             yield StreamDone(conversation_id=conversation_id, answer=answer)
 
+    async def ensure_owned(self, user_id: str, conversation_id: uuid.UUID | None) -> None:
+        """Raise ConversationNotFoundError unless the user may continue this conversation.
+
+        None (start a new conversation) is always allowed. chat() and
+        chat_stream() already check this themselves; the /chat/stream
+        endpoint also calls it first, because once a stream has started the
+        HTTP status (200) can't be changed to 404 any more.
+        """
+        if conversation_id is not None:
+            await self._conversation_manager.ensure_owned(conversation_id, user_id)
+
     async def _prepare(
         self,
         message: str,
@@ -246,12 +257,17 @@ class ChatService:
         conversation we only pick an id here; the conversation is created
         later by save_turn(), together with the first messages, so a failed
         first turn leaves no empty conversation behind.
+
+        Raises:
+            ConversationNotFoundError: conversation_id is unknown or belongs
+                to another user (the API answers 404).
         """
         is_new = conversation_id is None
         if conversation_id is None:
             conversation_id = uuid.uuid4()
             history: list[ModelMessage] = []
         else:
+            await self._conversation_manager.ensure_owned(conversation_id, user_id)
             # load() trims the history to a token budget, dropping the oldest
             # turns first, so it always fits in the model's context window.
             history = await self._conversation_manager.load(conversation_id)
