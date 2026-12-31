@@ -148,6 +148,8 @@ def build_provider(
                 from pydantic_ai.providers.google import GoogleProvider
 
                 return GoogleProvider(api_key=api_key, vertexai=True)
+            # pydantic-ai types this as the base Provider class, which has no
+            # api_key argument; every provider it returns here does accept one.
             return infer_provider_class(provider_name)(api_key=api_key)  # type: ignore[call-arg]
         return infer_provider(provider_name)
 
@@ -214,9 +216,9 @@ def build_model(settings: LLMSettings) -> Model[Any]:
         # The OpenAI, Azure, Anthropic and Groq client libraries quietly retry
         # on their own (2 times by default). Turn that off so ReliableModel is
         # the only place that retries, and LLM__MAX_RETRIES means what it says.
-        client = getattr(provider, "client", None)
+        client: Any = getattr(provider, "client", None)
         if hasattr(client, "max_retries"):
-            client.max_retries = 0  # type: ignore[union-attr]
+            client.max_retries = 0
         return provider
 
     try:

@@ -51,7 +51,9 @@ from genai_template.memory.token_utils import SUMMARY_ROLE, MessageDict
 
 def dump_model_messages(messages: list[ModelMessage]) -> list[dict[str, Any]]:
     """Turn pydantic-ai messages into plain JSON data (for a JSON column or Redis)."""
-    return ModelMessagesTypeAdapter.dump_python(messages, mode="json")  # type: ignore[no-any-return]
+    # pydantic types dump_python() as returning Any; the annotation says what it is.
+    data: list[dict[str, Any]] = ModelMessagesTypeAdapter.dump_python(messages, mode="json")
+    return data
 
 
 def load_model_messages(data: list[dict[str, Any]]) -> list[ModelMessage]:

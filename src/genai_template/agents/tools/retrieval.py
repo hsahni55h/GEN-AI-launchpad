@@ -18,7 +18,8 @@ from pydantic_ai import RunContext
 
 from genai_template.agents.base import AgentDeps
 from genai_template.observability.logging import get_logger
-from genai_template.vectorstore.base import vector_store_errors
+from genai_template.settings import get_settings
+from genai_template.vectorstore.base import clamp_top_k, vector_store_errors
 
 logger = get_logger(__name__)
 
@@ -33,11 +34,13 @@ async def search_knowledge_base(
     Args:
         ctx: Agent run context with injected dependencies.
         query: The search query to find relevant documents.
-        top_k: Maximum number of results to return.
+        top_k: Maximum number of results to return. The model picks this, so
+            it is held to VECTOR_STORE__SEARCH_TOP_K.
 
     Returns:
         Formatted string of search results for the LLM to use.
     """
+    top_k = clamp_top_k(top_k, get_settings().vector_store.search_top_k)
     logger.info(
         "Searching knowledge base",
         query=query,

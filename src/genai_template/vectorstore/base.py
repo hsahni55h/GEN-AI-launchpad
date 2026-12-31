@@ -26,6 +26,16 @@ from genai_template.exceptions import AppError, VectorStoreError
 VECTOR_STORE_ERROR_MESSAGE = "The document store is not available right now."
 
 
+def clamp_top_k(top_k: int, limit: int) -> int:
+    """Keep a requested number of search results between 1 and `limit`.
+
+    The search tools let the AI model pick top_k. Without a limit it could
+    ask for thousands of chunks and blow up the prompt size and the cost.
+    The limit is VECTOR_STORE__SEARCH_TOP_K.
+    """
+    return max(1, min(top_k, limit))
+
+
 @dataclass
 class SearchResult:
     """A single search result from the vector store."""

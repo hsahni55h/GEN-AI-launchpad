@@ -1,4 +1,5 @@
-"""Security tests for the REST API: authentication and the ingest endpoints.
+"""Security tests for the REST API: authentication, the ingest endpoints,
+request IDs and CORS.
 
 Each test builds the app with its own Settings, so it doesn't depend on which
 environment variables happen to be present.
@@ -6,6 +7,7 @@ environment variables happen to be present.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -189,3 +191,69 @@ async def test_delete_with_oversized_source_is_rejected() -> None:
     async with client_for(make_settings()) as client:
         response = await client.delete("/api/v1/ingest/" + "s" * 501, headers=bearer(ALICE_KEY))
     assert response.status_code == 422
+
+
+# ─── Request IDs (bug 53) ────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_safe_request_id_from_the_client_is_kept() -> None:
+    async with client_for(make_settings()) as client:
+        response = await client.get("/api/v1/health", headers={"X-Request-ID": "abc-123_x.y"})
+    assert response.headers["x-request-id"] == "abc-123_x.y"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bad_id",
+    ["x injected=1", "a" * 129, "<script>", "id;drop", ""],
+)
+async def test_unsafe_request_id_is_replaced(bad_id: str) -> None:
+    async with client_for(make_settings()) as client:
+        response = await client.get("/api/v1/health", headers={"X-Request-ID": bad_id})
+    returned = response.headers["x-request-id"]
+    assert returned != bad_id
+    assert uuid.UUID(returned)  # a fresh random id
+
+
+# ─── CORS (bug 27) ───────────────────────────────────────────────────────────
+
+
+def test_wildcard_origin_with_credentials_is_refused() -> None:
+    with pytest.raises(ValueError, match="CORS_ALLOW_CREDENTIALS"):
+        make_settings(api={"cors_origins": ["*"], "cors_allow_credentials": True})
+
+
+def test_wildcard_origin_without_credentials_is_allowed() -> None:
+    settings = make_settings(api={"cors_origins": ["*"]})
+    assert settings.api.cors_allow_credentials is False
+
+
+@pytest.mark.asyncio
+async def test_cors_allows_only_the_listed_origin_methods_and_headers() -> None:
+    settings = make_settings(api={"cors_origins": ["https://app.example.com"]})
+    preflight = {"Access-Control-Request-Method": "POST"}
+    async with client_for(settings) as client:
+        allowed = await client.options(
+            "/api/v1/chat",
+            headers={**preflight, "Origin": "https://app.example.com"},
+        )
+        other_site = await client.options(
+            "/api/v1/chat",
+            headers={**preflight, "Origin": "https://evil.example.com"},
+        )
+        put = await client.options(
+            "/api/v1/chat",
+            headers={"Origin": "https://app.example.com", "Access-Control-Request-Method": "PUT"},
+        )
+
+    assert allowed.status_code == 200
+    assert allowed.headers["access-control-allow-origin"] == "https://app.example.com"
+    assert "access-control-allow-credentials" not in allowed.headers
+    assert set(allowed.headers["access-control-allow-methods"].split(", ")) == {
+        "GET",
+        "POST",
+        "DELETE",
+    }
+    assert other_site.status_code == 400
+    assert put.status_code == 400

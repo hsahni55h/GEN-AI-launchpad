@@ -252,18 +252,28 @@ class ConversationManager:
         the database, so chat keeps working without the cache.
         """
         # ── Try Redis first (fast path) ──────────────────────────────────────
+        cached: list[MessageDict] | None = None
         try:
             cached = await self._cache.get_messages(conversation_id)
-            if cached is not None:
-                logger.debug("Cache hit", conversation_id=str(conversation_id))
-                await self._cache.refresh_ttl(conversation_id)
-                return cached
         except Exception as exc:
             logger.warning(
                 "Redis cache read failed — loading from Postgres",
                 conversation_id=str(conversation_id),
                 error=str(exc),
             )
+        if cached is not None:
+            logger.debug("Cache hit", conversation_id=str(conversation_id))
+            # Keeping the cache alive longer is best-effort: the messages are
+            # already read, so a failure here must not send us to the database.
+            try:
+                await self._cache.refresh_ttl(conversation_id)
+            except Exception as exc:
+                logger.warning(
+                    "Redis TTL refresh failed — using the cached messages anyway",
+                    conversation_id=str(conversation_id),
+                    error=str(exc),
+                )
+            return cached
 
         # ── Cache miss (or Redis down) — load from Postgres ──────────────────
         logger.debug("Cache miss, loading from DB", conversation_id=str(conversation_id))

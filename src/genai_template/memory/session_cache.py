@@ -54,7 +54,8 @@ from __future__ import annotations
 
 import json
 import uuid
-from typing import TYPE_CHECKING
+from collections.abc import Awaitable
+from typing import TYPE_CHECKING, cast
 
 from genai_template.memory.session import Session
 from genai_template.memory.token_utils import MessageDict
@@ -66,6 +67,17 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 _KEY_PREFIX = "session:"
+
+
+def _awaitable[T](result: Awaitable[T] | T) -> Awaitable[T]:
+    """Tell mypy that a redis-py command result can be awaited.
+
+    redis-py shares its type hints between the normal and the async client,
+    so each command is typed as "a value or an awaitable". With the async
+    client it is always an awaitable. This only changes the type mypy sees;
+    nothing happens at runtime.
+    """
+    return cast(Awaitable[T], result)
 
 
 class SessionCache:
@@ -134,9 +146,8 @@ class SessionCache:
             logger.debug("Cache miss", conversation_id=str(conversation_id))
             return None
 
-        # redis-py types each command as "maybe awaitable", which mypy rejects
-        # on await. The "type: ignore[misc]" comments below only silence that.
-        raw_messages: list[bytes] = await self._redis.lrange(key, 0, -1)  # type: ignore[misc]
+        # The client is built with decode_responses=True, so items are str.
+        raw_messages: list[str] = await _awaitable(self._redis.lrange(key, 0, -1))
         messages: list[MessageDict] = [json.loads(raw) for raw in raw_messages]
 
         logger.debug(
@@ -190,12 +201,12 @@ class SessionCache:
 
         # RPUSH: append to the right end of the list.
         # If the key doesn't exist, Redis creates it automatically.
-        await self._redis.rpush(key, serialised)  # type: ignore[misc]
+        await _awaitable(self._redis.rpush(key, serialised))
 
         # LTRIM: keep only the last max_messages elements.
         # Once the list is at capacity (max_messages), each new RPUSH is
         # followed by a LTRIM that removes exactly the oldest element — O(1).
-        await self._redis.ltrim(key, -self._max_messages, -1)  # type: ignore[misc]
+        await _awaitable(self._redis.ltrim(key, -self._max_messages, -1))
 
         # EXPIRE: refresh the TTL so active sessions never expire mid-use.
         await self._redis.expire(key, self._ttl)
@@ -266,5 +277,5 @@ class SessionCache:
         Returns 0 if the conversation is not cached.
         Useful for monitoring and deciding when to trigger summarization.
         """
-        length: int = await self._redis.llen(self._key(conversation_id))  # type: ignore[misc]
+        length: int = await _awaitable(self._redis.llen(self._key(conversation_id)))
         return length

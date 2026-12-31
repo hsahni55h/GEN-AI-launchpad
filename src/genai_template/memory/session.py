@@ -66,6 +66,8 @@ class Session(BaseModel):
     )
 
     # ─── Computed Properties ─────────────────────────────────────────────────
+    # mypy doesn't allow a decorator on top of @property. pydantic's own docs
+    # use this "type: ignore[prop-decorator]" for @computed_field.
     @computed_field  # type: ignore[prop-decorator]
     @property
     def total_estimated_tokens(self) -> int:

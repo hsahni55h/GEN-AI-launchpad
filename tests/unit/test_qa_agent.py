@@ -10,6 +10,7 @@ This lets us verify:
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from pydantic_ai.models.test import TestModel
@@ -17,6 +18,7 @@ from tests.conftest import FakeVectorStore
 
 from genai_template.agents.base import AgentDeps, TextOutput, output_text
 from genai_template.agents.qa_agent import QAAnswer, create_qa_agent
+from genai_template.agents.tools.retrieval import search_knowledge_base
 from genai_template.prompts.yaml_store import YamlPromptStore
 
 
@@ -79,3 +81,23 @@ def test_output_text_passes_plain_strings_through() -> None:
 def test_output_text_rejects_outputs_without_to_text() -> None:
     with pytest.raises(TypeError, match="to_text"):
         output_text(object())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("asked", "used"), [(10_000, 20), (0, 1), (-3, 1), (7, 7)])
+async def test_search_tool_holds_top_k_to_the_limit(
+    agent_deps: AgentDeps, monkeypatch: pytest.MonkeyPatch, asked: int, used: int
+) -> None:
+    """The model picks top_k, but a search never asks the store for more than the limit (bug 51)."""
+    seen: list[int] = []
+
+    async def recording_search(query: str, top_k: int = 5, **kwargs: object) -> list[object]:
+        seen.append(top_k)
+        return []
+
+    monkeypatch.setattr(agent_deps.vector_store, "search", recording_search)
+    ctx = SimpleNamespace(deps=agent_deps)
+
+    await search_knowledge_base(ctx, "refunds", top_k=asked)
+
+    assert seen == [used]

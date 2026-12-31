@@ -8,12 +8,12 @@ These use FastAPI's native Depends() for per-request concerns:
 
 from __future__ import annotations
 
-import uuid
 from typing import Annotated
 
 from fastapi import Depends, Header, Request
 
 from genai_template.api.auth import User, authenticate
+from genai_template.api.middleware import choose_request_id
 
 __all__ = ["CurrentUser", "RequestId", "User", "get_current_user", "get_request_id"]
 
@@ -34,7 +34,7 @@ async def get_request_id(
     existing_id = getattr(request.state, "request_id", None)
     if existing_id:
         return str(existing_id)
-    request_id = x_request_id or str(uuid.uuid4())
+    request_id = choose_request_id(x_request_id)
     request.state.request_id = request_id
     return request_id
 

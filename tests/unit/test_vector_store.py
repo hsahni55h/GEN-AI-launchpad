@@ -8,6 +8,8 @@ unfinished azure_search skeleton must fail loudly, not pretend.
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from genai_template.containers import _build_vector_store
@@ -15,7 +17,7 @@ from genai_template.rag.embedder import build_embedder
 from genai_template.services.ingestion_service import IngestionService
 from genai_template.settings import Settings, VectorStoreSettings
 from genai_template.vectorstore.azure_search import AzureAISearchStore
-from genai_template.vectorstore.in_memory import InMemoryVectorStore
+from genai_template.vectorstore.in_memory import InMemoryVectorStore, _tfidf_score, _tokenise
 
 
 def test_default_store_is_in_memory() -> None:
@@ -125,3 +127,41 @@ def test_qdrant_says_it_is_not_built() -> None:
     """qdrant is also not built and says so."""
     with pytest.raises(NotImplementedError, match="not built yet"):
         _build_vector_store(VectorStoreSettings(provider="qdrant"))
+
+
+def _brute_force_scores(store: InMemoryVectorStore, query: str) -> dict[str, float]:
+    """Score every stored document the slow way, recounting the corpus for this query.
+
+    This is how search worked before the word counts were kept up to date.
+    """
+    docs = list(store._documents.values())
+    terms = _tokenise(query)
+    idf = {
+        t: math.log((len(docs) + 1) / (sum(t in d.terms for d in docs) + 1)) + 1.0 for t in terms
+    }
+    scores = {d.id: round(_tfidf_score(terms, d.terms, idf), 4) for d in docs}
+    return {doc_id: score for doc_id, score in scores.items() if score > 0}
+
+
+async def test_search_scores_stay_correct_after_adds_replaces_and_deletes() -> None:
+    """The kept-up-to-date word counts give the same scores as recounting every time."""
+    store = InMemoryVectorStore()
+    await store.upsert(
+        [
+            {"id": "a", "content": "refund policy for returns", "source": "one"},
+            {"id": "b", "content": "shipping policy and refund times", "source": "one"},
+            {"id": "c", "content": "reset your password", "source": "two"},
+            {"id": "d", "content": "the refund", "source": "three"},
+        ]
+    )
+    await store.upsert([{"id": "b", "content": "free shipping", "source": "one"}])  # replace
+    await store.delete(["c", "missing"])
+    await store.delete_by_source("three")
+
+    for query in ["refund policy", "shipping", "password", "free refund"]:
+        hits = await store.search(query, top_k=10)
+        assert {h.id: h.score for h in hits} == _brute_force_scores(store, query)
+
+    # Words no document contains any more are dropped from the counts.
+    assert "password" not in store._doc_freq
+    assert store._doc_freq["refund"] == 1

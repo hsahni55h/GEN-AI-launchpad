@@ -5,13 +5,18 @@ looking up a prompt later doesn't need to touch the disk again. If hot_reload
 is on (dev only), a background watcher notices when a file changes and
 re-reads everything automatically — so editing a prompt takes effect without
 restarting the server.
+
+Hot reload is a dev feature. It needs the watchdog package, which comes with
+the dev dependencies (`uv sync`). Without it the store works the same; it just
+doesn't notice file changes. The app calls close() on shutdown to stop the
+watcher.
 """
 
 from __future__ import annotations
 
 import threading
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
@@ -19,6 +24,9 @@ from genai_template.observability.logging import get_logger
 from genai_template.prompts.models import PromptMetadata, PromptTemplate
 from genai_template.prompts.rendering import render_prompt
 from genai_template.prompts.store import version_sort_key
+
+if TYPE_CHECKING:
+    from watchdog.observers.api import BaseObserver
 
 logger = get_logger(__name__)
 
@@ -30,6 +38,8 @@ class YamlPromptStore:
         self._prompts_dir = Path(prompts_dir)
         self._templates: dict[str, dict[str, PromptTemplate]] = {}  # name -> {version -> template}
         self._lock = threading.Lock()
+        # The file watcher thread, only while hot reload is running.
+        self._observer: BaseObserver | None = None
 
         self._load_all()
 
@@ -92,9 +102,21 @@ class YamlPromptStore:
             observer.schedule(_Handler(), str(self._prompts_dir), recursive=True)
             observer.daemon = True
             observer.start()
+            self._observer = observer
             logger.info("Prompt hot-reload watcher started")
         except ImportError:
-            logger.warning("watchdog not installed — hot reload disabled")
+            logger.warning(
+                "Prompt hot reload is off: the watchdog package is not installed. "
+                "It comes with the dev dependencies (uv sync)."
+            )
+
+    def close(self) -> None:
+        """Stop the file watcher, if one is running. Safe to call more than once."""
+        observer, self._observer = self._observer, None
+        if observer is not None:
+            observer.stop()
+            observer.join(timeout=5)
+            logger.info("Prompt hot-reload watcher stopped")
 
     async def get(self, name: str, version: str | None = None) -> PromptTemplate:
         """Look up a prompt by name; if no version is given, return the newest one.
